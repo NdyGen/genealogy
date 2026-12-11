@@ -273,26 +273,65 @@ class Coordinator:
                     into.add("review", message.model, account, message.usage, 1 / overlap)
 
 
+# Rounds of the inline runner run in the user's own session, outside the worktree: `round start` records
+# "<ID>\t<session id>\t<account>" here, in the git common dir.
+INLINE_SESSIONS = "dr-inline-sessions"
+
+
+def inline_sessions(root: Path, pid: str) -> list[tuple[str, str]]:
+    """(session id, account) recorded for a round of the inline runner."""
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    path = common / INLINE_SESSIONS
+    if not path.is_file():
+        return []
+    rows = (line.split("\t") for line in path.read_text(encoding="utf-8").splitlines())
+    return [(r[1], r[2] if len(r) > 2 else "") for r in rows if len(r) > 1 and r[0].upper() == pid.upper()]
+
+
+def _inline_files(config_dir: Path, session_id: str) -> list[tuple[Path, bool]]:
+    """The session's transcript and those of its Agent-tool sub-agents (helpers), in any project folder."""
+    found = []
+    for path in (config_dir / "projects").glob(f"*/{session_id}.jsonl"):
+        found.append((path, False))
+        found += [(sub, True) for sub in sorted((path.parent / session_id).rglob("*.jsonl"))]
+    return found
+
+
+def _take(spend: Spend, session: Session, account: str, start: dt.datetime, end: dt.datetime,
+          times: list[list[dt.datetime]], role: str | None = None) -> None:
+    inside = [m for m in session.messages.values() if start <= m.time <= end]
+    if not inside:
+        return
+    role = role or _role(session)
+    spend.sessions[role] += 1
+    times.append([w for w in session.times if start <= w <= end])
+    spend.limit_hits += len(session.limit_hits(start, end))
+    for message in inside:
+        spend.add(role, message.model, account, message.usage)
+        spend.tool_calls += len(message.tool_uses)
+    latest = max(m.time for m in inside)
+    spend.last = max(spend.last or latest, latest)
+
+
 def round_spend(root: Path, round_: Round, accounts: dict[str, Path]) -> Spend:
     spend = Spend()
     end = round_.merged or dt.datetime.now(dt.UTC)
     worktree = root / ".worktrees" / f"dr-{round_.id}"
-    times = []
+    times: list[list[dt.datetime]] = []
     for account, config_dir in accounts.items():
         folder = transcripts.project_dir(config_dir, worktree)
         for session in transcripts.sessions(folder, config_dir, round_.start):
-            inside = [m for m in session.messages.values() if round_.start <= m.time <= end]
-            if not inside:
-                continue
-            role = _role(session)
-            spend.sessions[role] += 1
-            times.append(session.times)
-            spend.limit_hits += len(session.limit_hits(round_.start, end))
-            for message in inside:
-                spend.add(role, message.model, account, message.usage)
-                spend.tool_calls += len(message.tool_uses)
-            latest = max(m.time for m in inside)
-            spend.last = max(spend.last or latest, latest)
+            _take(spend, session, account, round_.start, end, times)
+    if not spend.sessions.total():
+        # The user's session also coordinates and reviews: only up to the round's last commit is the round.
+        for session_id, recorded in inline_sessions(root, round_.id):
+            # The session may run on another account than the one `round start` chose for the round.
+            order = sorted(accounts.items(), key=lambda a: a[0] != recorded)
+            account, files = next(((a, f) for a, d in order if (f := _inline_files(d, session_id))), ("", []))
+            for path, sub in files:
+                session = transcripts.read(path, accounts[account], sub)
+                _take(spend, session, account, round_.start, round_.finished, times, "helpers" if sub else "leader")
+        end = round_.finished if spend.sessions.total() else end
     spend.active = transcripts.active_time(times, round_.start, end)
     return spend
 
@@ -604,7 +643,10 @@ def backfill(root: Path, force: bool = False, notify=print) -> int:
     rows = []
     for i, round_ in enumerate(todo, 1):
         found = row(root, round_, spends[round_.tip])
-        found.update({c: v for c in VERIFY_COLUMNS if (v := previous.get((found["id"], found["merged"]), {}).get(c))})
+        stored = previous.get((found["id"], found["merged"]), {})
+        # After the merge the worktree (request counts) is gone, and old transcripts get deleted: a value that
+        # cannot be computed again stays as stored. Verification is kept because it would fetch every record.
+        found.update({c: v for c in COLUMNS if (v := stored.get(c)) and (c in VERIFY_COLUMNS or not found[c])})
         rows.append(found)
         if i % 25 == 0:
             notify(t("{done} of {total} rounds", done=i, total=len(todo)))
@@ -650,10 +692,66 @@ def _mean(values: list[float]) -> str:
     return f"{statistics.mean(values):.2f}" if values else "-"
 
 
+_SPLITS = (
+    ("all", lambda r: t("all")),
+    ("kind", lambda r: r["kind"]),
+    ("century", lambda r: r["century"] or "?"),
+    ("region", lambda r: r["region"] or "?"),
+)
+
+
+def _groups(rows: list[dict[str, str]]) -> Iterable[tuple[str | None, Group]]:
+    """(split label for the first group of a split, else None; group) per split and group."""
+    labels = {"all": t("all"), "kind": t("kind"), "century": t("century"), "region": t("region")}
+    for key, of in _SPLITS:
+        groups: dict[str, list] = collections.defaultdict(list)
+        for r in rows:
+            groups[of(r)].append(r)
+        for i, name in enumerate(sorted(groups)):
+            yield (labels[key] if i == 0 and key != "all" else None), Group(name, groups[name])
+
+
+def _sum(g: Group, column: str) -> str:
+    return f"{sum(g.values(column)):g}"
+
+
+def _outcome_labels() -> list[str]:
+    labels = {
+        "supported": t("supported"), "partial": t("partly"), "contradicted": t("contradicted"),
+        "unresolvable": t("unresolvable"), "unchecked": t("not comparable"), "unreread": t("not reread"),
+    }  # fmt: skip
+    return [labels[o] for o in verify.OUTCOMES]
+
+
+def yield_summary(rows: list[dict[str, str]]) -> list[str]:
+    """Yield and verification per group, for rounds without cost figures too."""
+    lines = ["\t".join([t("group"), "n", t("median facts"), t("median citations"), t("persons added"),
+                        *_outcome_labels()])]  # fmt: skip
+    for label, g in _groups(rows):
+        if label:
+            lines.append(f"-- {label}")
+        facts = [sum(_float(r[k] or "0") or 0 for k in ("events_added", "events_changed", "events_removed"))
+                 for r in g.rows]  # fmt: skip
+        lines.append("\t".join([
+            g.name, str(len(g.rows)), _median(facts), _median(g.values("citations_added")),
+            _sum(g, "persons_added"), *(_sum(g, f"verify_{o}") for o in verify.OUTCOMES),
+        ]))  # fmt: skip
+    return lines
+
+
 def summary(rows: list[dict[str, str]]) -> str:
     measured = [r for r in rows if r["runtime"] == "claude" and r["api_eur"]]
+    if not rows:
+        return t("no rounds in the stats file; run 'lineage stats backfill' first")
+    unmeasured = len(rows) - len(measured)
+    tail = [
+        "",
+        t("{count} rounds without cost figures: cost is not measured for a round of the inline runner unless "
+          "'round start' recorded its session, nor once its transcripts are gone", count=unmeasured),
+    ] if unmeasured else []  # fmt: skip
+    tail += ["", t("yield and verification (all {count} rounds)", count=len(rows)), *yield_summary(rows)]
     if not measured:
-        return t("no measured rounds in the stats file; run 'lineage stats backfill' first")
+        return "\n".join(tail[1:])
     lines = [
         t(
             "{count} measured rounds (of {total} in the stats file)",
@@ -674,35 +772,15 @@ def summary(rows: list[dict[str, str]]) -> str:
             ]
         ),
     ]
-    splits = [
-        (t("all"), lambda r: t("all")),
-        (t("kind"), lambda r: r["kind"]),
-        (t("century"), lambda r: r["century"] or "?"),
-        (t("region"), lambda r: r["region"] or "?"),
-    ]
-    for label, key in splits:
-        groups: dict[str, list] = collections.defaultdict(list)
-        for r in measured:
-            groups[key(r)].append(r)
-        if label != t("all"):
+    for label, g in _groups(measured):
+        if label:
             lines.append(f"-- {label}")
-        for name in sorted(groups):
-            g = Group(name, groups[name])
-            fact = g.per_fact()
-            lines.append(
-                "\t".join(
-                    [
-                        name,
-                        str(len(g.rows)),
-                        _median(g.values("api_eur")),
-                        _mean(g.values("api_eur")),
-                        _median(g.values("sub_eur")),
-                        f"{fact:.2f}" if fact is not None else "-",
-                        _median(g.values("active_min")),
-                        _median(g.values("review_min")),
-                    ]
-                )  # fmt: skip
-            )
+        fact = g.per_fact()
+        lines.append("\t".join([
+            g.name, str(len(g.rows)), _median(g.values("api_eur")), _mean(g.values("api_eur")),
+            _median(g.values("sub_eur")), f"{fact:.2f}" if fact is not None else "-",
+            _median(g.values("active_min")), _median(g.values("review_min")),
+        ]))  # fmt: skip
     total = sum(_float(r["api_eur"]) or 0 for r in measured)
     if total:
         lines += ["", t("share of API cost")]
@@ -710,7 +788,7 @@ def summary(rows: list[dict[str, str]]) -> str:
         for role in ROLES:
             part = sum(_float(r[f"api_eur_{role}"]) or 0 for r in measured)
             lines.append(f"{labels[role]}\t{part:.2f}\t{part / total:.0%}")
-    return "\n".join(lines)
+    return "\n".join(lines + tail)
 
 
 def cost_line(r: dict[str, str]) -> str:

@@ -37,6 +37,7 @@ monthly_budget_eur = 1400           # API-equivalent use per month; `lineage sta
 
 [verify]
 strict = false                      # true: `round finish` refuses on a `lineage verify` ERROR
+call_names = { Bert = "Albertus" }  # call names in notices against the baptismal name (NICK counts too)
 
 [prices]                            # optional: API list prices override, USD per million tokens
 usd_eur = 0.86
@@ -55,7 +56,9 @@ Credentials never go in this file. `lineage auth <service>` (mail, gramps, trans
 - `auth <service>|check`: enter credentials for a service; `check` shows the state of each.
 
 - `summary`: counts, source coverage and surnames.
-- `validate`: check the tree for errors and implausibilities.
+- `validate`: check the tree for errors and implausibilities, and lines over 255 characters.
+- `wrap <id>...|--all`: split lines over 255 characters with CONC in the records named; the joined text stays the same.
+- `living-surnames`: surnames that only possibly living persons bear; `archive search` refuses them as search terms.
 - `search <words>`: find persons by name.
 - `person <id>`: everything about one person.
 - `ancestors <id>`, `descendants <id>`: numbered ancestor table, descendant table.
@@ -63,7 +66,7 @@ Credentials never go in this file. `lineage auth <service>` (mail, gramps, trans
 - `kinship <id>`: kinship with the target persons.
 - `paternal`: the paternal line; `--notify` drafts a mail when it grows.
 - `book <id>`: book of life stories along the paternal lines.
-- `stale`: life stories that lag behind the tree.
+- `stale`: life stories that lag behind the tree; `--facts` shows per story the changed tree lines next to the sentences that name the old value.
 - `question-map`: heatmap page of open questions.
 - `queue show|add|next|start|done|skip|normalize`: deep-research queue.
 - `gold exam <gold> --out <ged>` / `gold score <gold> [--tree] [--transcripts] [--minimum] [--json]`: gold-standard evaluation of rounds (precision and recall of facts and parent links, QUAY calibration, living-person lookups); see `docs/rounds.md`.

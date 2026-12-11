@@ -1,5 +1,7 @@
 import datetime as dt
 
+import pytest
+
 from lineage import review
 from tests.conftest import ged
 
@@ -161,6 +163,26 @@ def test_dutch_helper_agent_quote_is_still_found():
     assert review.helper_quotes(report, story)
 
 
+def test_short_quote_cut_from_a_helper_passage():
+    # A round's NOTE quoted three words of a deed whose terms only a helper had read.
+    report = ('According to the reading of the helper agent they agreed to "serve and tend him all his life, '
+              'give him food and drink and bury him decently".')
+    firm = 'They promised to "serve and tend him" and to bury him. Cornelia set a cross.'
+    careful = 'According to a helper agent they promised to "serve and tend him". Cornelia set a cross.'
+    assert review.helper_quotes(report, firm)
+    assert review.helper_quotes(report, careful) == []
+
+
+def test_helper_quote_in_a_new_note():
+    report = ('According to the reading of the helper agent they agreed to "serve and tend him all his life, '
+              'give him food and drink and bury him decently".')
+    old = ged(*FAMILY)
+    new = ged(*FAMILY, "1 NOTE Story: they promised to \"serve and tend him\". Cornelia set a cross.")
+    assert any("new NOTE" in w for w in check(old, new, report_full=report).warnings)
+    calm = ged(*FAMILY, "1 NOTE Story: they took him in. Cornelia set a cross.")
+    assert not any("new NOTE" in w for w in check(old, calm, report_full=report).warnings)
+
+
 def test_word_off_the_scale():
     old = ged(*FAMILY)
     new = ged(*FAMILY, "0 @I500001@ INDI", "1 NOTE Demonstrably his son.")
@@ -294,6 +316,10 @@ def test_new_link_on_quay_3_without_own_reading():
     assert review.unread_proven_links(old, linked("3 NOTE Reread by the\n4 CONC  lead on the scan.")) == []
     assert review.unread_proven_links(old, linked("3 PAGE Akte 12, gelezen door hulpagent")) == [("I1", "F1")]
     assert review.unread_proven_links(index, index) == []
+    only_index = linked("3 PAGE BS Geboorte Breda 1850, akte 12 (indexakte, geen scan)")
+    assert review.unread_proven_links(old, only_index) == [("I1", "F1")]
+    assert review.index_only(only_index, "I1", "F1") and not review.index_only(index, "I1", "F1")
+    assert any("index record without scan" in w for w in check(old, only_index).warnings)
     assert any("QUAY 3" in w for w in check(old, index).warnings)
 
 
@@ -367,6 +393,16 @@ def test_dropped_sentences_in_update_round():
     ]
 
 
+def test_stories_left_out_by_update_round():
+    brief = (
+        "Doel: werk `rapporten/levensverhalen/I7.md` en `rapporten/levensverhalen/I8.md` bij, "
+        "met `rapporten/personen/I9.md` als bron; zie ook rapporten/levensverhalen/I7.md.\n"
+    )
+    changed = {"rapporten/levensverhalen/I7.md", "rapporten/personen/I7.md"}
+    assert review.stories_left_out(brief, "rapporten/levensverhalen", changed) == ["I8"]
+    assert review.stories_left_out("", "rapporten/levensverhalen", changed) == []
+
+
 def _events_tree(*lines):
     return ged(*FAMILY[:2], *lines, *FAMILY[3:])
 
@@ -400,6 +436,9 @@ def test_quay_3_on_helper_or_index_reading():
         "2 NOTE Lezing hulpagent, scan niet nagekeken.", "2 NOTE Lezing van de hulpagent.", "2 NOTE Alleen index.",
         "2 NOTE Alleen de index geraadpleegd.", "2 NOTE Scan niet gelezen.", "2 NOTE Helper reading only.",
         "2 NOTE Index only.", "2 NOTE Scan not read.",
+        # In one round baptism and death NOTEs said "scan gelezen door hulpagent" and passed as QUAY 3.
+        "2 NOTE RK doopboek Oosterhout (RAT 2002 inv. 08; scan gelezen door hulpagent).",
+        "2 NOTE BS Overlijden 1812 akte 168 (scan gelezen door een hulpagent).", "2 NOTE Scan read by the helper agent.",
     ):
         assert review.quay3_on_unread_citation(old, _baptism(3, note)) == ["I1"], note
     assert any("QUAY 3" in w for w in check(old, _baptism(3, "2 NOTE Alleen index.")).warnings)
@@ -417,6 +456,7 @@ def test_quay_3_on_helper_reading_in_citation_note_and_famc():
 def test_quay_3_with_reread_marker_or_other_quay_or_old_citation_is_fine():
     old = _events_tree()
     assert review.quay3_on_unread_citation(old, _baptism(3, "2 NOTE Lezing hulpagent, nagelezen door leider.")) == []
+    assert review.quay3_on_unread_citation(old, _baptism(3, "2 NOTE Scan gelezen door hulpagent, nagelezen door leider.")) == []
     assert review.quay3_on_unread_citation(old, _baptism(3, "2 NOTE Index only, reread by the lead.")) == []
     assert review.quay3_on_unread_citation(old, _baptism(3, "2 NOTE Alleen index, zelf gelezen.")) == []
     assert review.quay3_on_unread_citation(old, _baptism(2, "2 NOTE Alleen index.")) == []
@@ -445,6 +485,30 @@ def test_note_sentence_dropped_without_a_word_in_the_report():
     new = _note_tree("1 NOTE " + OLD_SOUNDINGS, "1 NOTE Nieuwe tekst over het gezin en de akte van 1790.")
     assert review.dropped_note_sentences(old, new) == [("I1", OLD_DIVISION)]
     assert any("NOTE sentence gone" in w for w in check(old, new, report_full="## Removed\nNothing.").warnings)
+
+
+def test_report_saying_nothing_was_removed_while_a_note_sentence_is_gone():
+    old = _note_tree("1 NOTE " + OLD_DIVISION, "1 NOTE " + OLD_SOUNDINGS)
+    new = _note_tree("1 NOTE " + OLD_SOUNDINGS)
+    base = "Round on personal. Transkribus recognitions in this round: 0.\n"
+    nothing = base + "## Verwijderd\n### Feiten verwijderd\nNiets.\n### Notities vervangen of herschreven\n- Niets\n## Open vragen\nGeen."
+    warnings = check(old, new, report_new=nothing, report_full=nothing).warnings
+    assert any("says nothing was removed" in w for w in warnings)
+    quoted = base + "## Removed\n### Facts removed\nNothing.\n### Notes replaced or rewritten\n> " + OLD_DIVISION
+    assert not [w for w in check(old, new, report_new=quoted, report_full=quoted).warnings if "NOTE" in w]
+
+
+@pytest.mark.parametrize(
+    "report, nothing",
+    [
+        ("## Removed\nNothing.", True),
+        ("## Removed\n### Facts removed\n- None\n### Notes replaced or rewritten\nNothing\n## Open questions\nx", True),
+        ("## Removed\n- BIRT 1850 (no record)", False),
+        ("## Summary\nNothing.", False),
+    ],
+)
+def test_says_nothing_removed(report, nothing):
+    assert review.says_nothing_removed(report) is nothing
 
 
 def test_note_sentence_moved_to_another_note_or_named_in_the_report_is_quiet():
@@ -577,3 +641,100 @@ def test_identification_without_grade():
     assert len(found) == 2
     assert "Identificatie: dezelfde medekoper" in found[0]
     assert "Dat het onze Jan is, volgt uit" in found[1]
+
+
+def test_absence_conclusion_from_a_division():
+    found = review.absence_as_fact({
+        "GEDCOM": "Niet genoemd in de deling van 1773, dus toen overleden zonder nagelaten kinderen.",
+        "report": "Dimpna staat niet in de deling. Niet genoemd in de deling van 1773; vermoedelijk toen overleden. "
+        "Niet genoemd in de deling van 1773, dus vermoedelijk toen overleden.",
+    })
+    assert len(found) == 1
+    assert "GEDCOM" in found[0] and "dus" in found[0]
+
+
+def test_absence_conclusion_living_children_and_missing():
+    found = review.absence_as_fact({
+        "life story": "In januari 1707 leefden nog zeven van de elf kinderen. "
+        "De deling van 27-1-1707 noemt zeven van haar elf gedoopte kinderen.",
+        "report": "Joannes ontbreekt in de deling van 1707, dus hij was toen dood. "
+        "Joannes ontbreekt in de deling van 1707, dus vermoedelijk toen overleden.",
+    })
+    assert len(found) == 2
+    assert any("leefden nog zeven" in f for f in found)
+    assert any("ontbreekt in de deling" in f for f in found)
+
+
+def test_name_as_second_feature():
+    found = review.name_as_second_feature({
+        "GEDCOM": "Tweede kenmerk: de peten Geertruijtken Molenkamp en Claes Varenhorst. "
+        "Tweede kenmerk in beide akten is haar man. "
+        "Een peet of patroniem is nooit het tweede kenmerk.",
+        "report": "Het patroniem Ariens is bovendien een derde kenmerk.",
+    })
+    assert len(found) == 2
+    assert "peten" in found[0] and "Ariens" in found[1]
+
+
+def test_note_sentence_rewritten_into_a_longer_one_is_quiet():
+    old = _note_tree("1 NOTE In 1765 begraven als weduwe van Cornelis Zandbergen. " + OLD_SOUNDINGS)
+    new = _note_tree("1 NOTE " + OLD_SOUNDINGS + " Die akte blijft juist; ook werd zij in 1765 als weduwe van "
+                     "Cornelis Zandbergen begraven (zie I2), en de rekening van 1733 begrenst het nauwer.")
+    assert review.dropped_note_sentences(old, new) == []
+    other_year = _note_tree("1 NOTE " + OLD_SOUNDINGS + " Die akte blijft juist; ook werd zij in 1766 als "
+                            "weduwe van Cornelis Zandbergen begraven (zie I2), en de rekening van 1733 begrenst "
+                            "het nauwer.")
+    assert review.dropped_note_sentences(old, other_year) != []
+
+
+def test_case_a_on_a_presumption_gets_its_own_warning():
+    report = "- **Doop 1688 (vermoedelijk, niet gekoppeld):** de akte noemt de ouders (geval A: de verwantschap staat erin).\n"
+    assert review.case_a_without_question(report, "") == []
+    assert review.case_a_on_presumption(report) != []
+    probable = "Haar ouders zijn waarschijnlijk X en Y; dat is geval A, niet gekoppeld.\n"
+    assert review.case_a_on_presumption(probable) == []
+
+
+def test_note_sentence_split_at_an_archive_abbreviation_is_one_sentence():
+    old = _note_tree("1 NOTE Een Jan Rozendaal kocht op 12-1-1732 zaailand (RAT 2009 inv. 105 akte 3) en regelde"
+                     " een huurschuld (inv. 142 akte 88); alleen index, niet gelezen.")
+    report = ("## Removed\nEen Jan Rozendaal kocht op 12-1-1732 zaailand (RAT 2009 inv. 105 akte 3) en regelde"
+              " een huurschuld (inv. 142 akte 88); alleen index, niet gelezen.")
+    assert review.dropped_note_sentences(old, _note_tree("1 NOTE Iets anders."), report) == []
+    assert review._SENTENCE.split("Zie fol. 12 en nr. 3 bij J. de Bruijn. Tweede zin.") == [
+        "Zie fol. 12 en nr. 3 bij J. de Bruijn.", "Tweede zin."]
+    assert review._SENTENCE.split("Een. Twee. Drie.", 1) == ["Een.", "Twee. Drie."]
+
+
+def test_proven_with_differing_abutters():
+    texts = {
+        "GEDCOM": "Identificatie bewezen: zelfde helft, zelfde mede-eigenaar; de belendingen in de legger wijken af van die van 1739.\n"
+        "Waarschijnlijk, niet bewezen: alle vier belendingen verschillen.\n"
+        "Bewezen: dezelfde stede met dezelfde belendingen in 1701 en 1720.",
+        "report": "Het perceel van 1732 is het tweede kenmerk (bewezen), zonder belendingen in 1670.\n"
+        "Bewezen is het niet: de belendingen verschillen.",
+    }
+    found = review.proven_with_differing_abutters(texts)
+    assert len(found) == 2
+    assert found[0].startswith("GEDCOM") and found[1].startswith("report")
+
+
+def test_join_notes_joins_conc():
+    lines = ["2 NOTE Identificatie bewezen: zelfde helft", "3 CONC ; de belendingen wijken af.", "1 NOTE Tweede."]
+    joined = review._join_notes(lines)
+    assert joined == "Identificatie bewezen: zelfde helft; de belendingen wijken af.\nTweede."
+    assert len(review.proven_with_differing_abutters({"GEDCOM": joined})) == 1
+
+
+def test_blank_lines_between_conc_lines_are_an_error():
+    """A rewritten NOTE once left 27 CR-only lines between its CONC lines; validate parsed past them."""
+    old = "\r\n".join(["0 HEAD", *FAMILY, "0 TRLR", ""])
+    new = old.replace("1 NAME John /Faber/", "1 NAME John /Faber/\r\n1 NOTE Born\r\r\n\r\n2 CONC here")
+    errors = check(old, new).errors
+    assert any("2 new blank or malformed line(s) in I1" in m for m in errors)
+
+
+def test_blank_lines_already_in_main_are_not_reported():
+    old = "\r\n".join(["0 HEAD", *FAMILY, "", "0 TRLR", ""])
+    assert not review.malformed_lines(old, old)
+    assert review.malformed_lines("0 HEAD\n0 TRLR\n", "0 HEAD\n0 TRLR\n") == {}

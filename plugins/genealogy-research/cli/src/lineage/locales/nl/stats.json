@@ -5,7 +5,6 @@
   "{account}: week {start} to weekly limit {hit}: EUR {eur} at API prices, EUR {month} per month": "{account}: week {start} tot weeklimiet {hit}: EUR {eur} tegen API-prijzen, EUR {month} per maand",
   "written to {file}": "geschreven naar {file}",
   "{id}: not in the stats file and no branch dr/{id}": "{id}: niet in het statistiekbestand en geen branch dr/{id}",
-  "no measured rounds in the stats file; run 'lineage stats backfill' first": "geen gemeten rondes in het statistiekbestand; draai eerst 'lineage stats backfill'",
   "{count} measured rounds (of {total} in the stats file)": "{count} gemeten rondes (van {total} in het statistiekbestand)",
   "in {i}, out {o}, cache read {cr}, cache write {cw}": "in {i}, uit {o}, cache gelezen {cr}, cache geschreven {cw}",
   "{id} ({kind} round, {runtime}), {start} to {merged}": "{id} ({kind}, {runtime}), {start} tot {merged}",
@@ -39,5 +38,12 @@
   "cost {id}: EUR {api} at API prices (review EUR {review}), subscription EUR {sub}; {minutes} min active; {facts} facts, EUR {per_fact} per fact": "kosten {id}: EUR {api} tegen API-prijzen (review EUR {review}), abonnement EUR {sub}; {minutes} min actief; {facts} feiten, EUR {per_fact} per feit",
   "median review min": "mediaan review min",
   "review: {active} min active, {wait} min from the round's end to the merge": "review: {active} min actief, {wait} min van het einde van de ronde tot de merge",
-  "no leader session of {id} found": "geen sessie van de leider van {id} gevonden"
+  "no leader session of {id} found": "geen sessie van de leider van {id} gevonden",
+  "not reread": "niet nagelezen",
+  "median facts": "mediaan feiten",
+  "median citations": "mediaan bronvermeldingen",
+  "persons added": "personen toegevoegd",
+  "no rounds in the stats file; run 'lineage stats backfill' first": "geen rondes in het statistiekbestand; draai eerst 'lineage stats backfill'",
+  "{count} rounds without cost figures: cost is not measured for a round of the inline runner unless 'round start' recorded its session, nor once its transcripts are gone": "{count} rondes zonder kostencijfers: de kosten van een ronde van de inline-runner worden alleen gemeten als 'round start' haar sessie vastlegde, en niet meer zodra de transcripten weg zijn",
+  "yield and verification (all {count} rounds)": "opbrengst en verificatie (alle {count} rondes)"
 }

@@ -9,6 +9,7 @@ The story date is the last commit that touched reports/life-stories/<ID>.md. The
 from __future__ import annotations
 
 import datetime as dt
+import difflib
 import json
 import re
 import subprocess
@@ -42,6 +43,9 @@ class Stale:
     change_time: int
     records: list[str] = field(default_factory=list)
     summaries: list[str] = field(default_factory=list)
+    # The tree the story was written against, to show what changed since.
+    then: dict[str, str] = field(default_factory=dict)
+    now: dict[str, str] = field(default_factory=dict)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -215,6 +219,7 @@ def stale_stories(
                 rev = story_rev[0]
             else:
                 rev = _rev_at(root, story_time)
+            then: dict[str, str] = {}
             if rev:
                 if rev not in snapshots:
                     snapshots[rev] = _normalized_records(root, rev)
@@ -223,7 +228,7 @@ def stale_stories(
         if not hits:
             continue
         hits.sort(key=lambda h: -h[1].time)
-        stale = Stale(pid, story_time, hits[0][1].time)
+        stale = Stale(pid, story_time, hits[0][1].time, then=then if rev else {}, now=current)
         for rid, change in hits:
             stale.records.append(rid)
             if change.summary not in stale.summaries:
@@ -258,4 +263,46 @@ def report(tree: Tree, stale: list[Stale], short: bool = False) -> str:
         for summary in s.summaries[:3]:
             lines.append(f"{'':>10}- {summary[:120]}")
     lines.append("\n" + t("{count} life stories to update", count=len(stale)))
+    return "\n".join(lines)
+
+
+_YEAR = re.compile(r"\b1[0-9]{3}\b|\b20[0-9]{2}\b")
+_WORD = re.compile(r"[A-ZÀ-Ý][\w'-]{3,}")
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def changed_lines(then: str, now: str) -> list[tuple[str, str]]:
+    """(old line, new line) of a record, without the level number; one side empty for an added or removed line."""
+    old = [ln.split(" ", 1)[1] if " " in ln else ln for ln in then.splitlines()]
+    new = [ln.split(" ", 1)[1] if " " in ln else ln for ln in now.splitlines()]
+    pairs = []
+    for op, a1, a2, b1, b2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        removed, added = old[a1:a2], new[b1:b2]
+        for i in range(max(len(removed), len(added))):
+            pairs.append((removed[i] if i < len(removed) else "", added[i] if i < len(added) else ""))
+    return pairs
+
+
+def mentions(story: str, line: str) -> list[str]:
+    """Sentences of the story that name a year or a capitalised word (place, name) of the line."""
+    keys = set(_YEAR.findall(line)) | {w for w in _WORD.findall(line) if w not in ("NOTE", "DATE", "PLAC", "SOUR", "PAGE")}
+    body = " ".join(ln for ln in story.split("\n---", 1)[0].splitlines() if not ln.startswith("#"))
+    return [x.strip() for x in _SENTENCE.split(" ".join(body.split())) if keys and any(k in x for k in keys)]
+
+
+def facts_report(stale: list[Stale], stories: Path) -> str:
+    """Per lagging story the changed lines next to the story's sentences that mention the old value: enough to
+    see whether a one-line change needs a sentence changed, without an update round."""
+    lines = []
+    for s in stale:
+        path = stories / f"{s.pid}.md"
+        story = path.read_text(encoding="utf-8") if path.exists() else ""
+        lines.append(f"{s.pid} ({path})")
+        for rid in s.records:
+            for old, new in changed_lines(s.then.get(rid, ""), s.now.get(rid, ""))[:8]:
+                lines.append(f"  {rid}: {old[:100] or '-'}  ->  {new[:100] or '-'}")
+                for sentence in mentions(story, old)[:2]:
+                    lines.append(f"      {t('story')}: {sentence[:160]}")
     return "\n".join(lines)

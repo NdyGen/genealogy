@@ -68,3 +68,35 @@ def test_cli_builds_and_keeps_a_broken_change_out(tmp_path, monkeypatch, capsys)
     assert [p.id for p in tree.parents("I2") if p] == ["I1"]
     assert main(["add", "person", "--given", "X", "--born", "ooit"]) == 2
     assert "kan de datum 'ooit' niet lezen" in capsys.readouterr().err
+
+
+def test_validate_reports_an_over_long_line_and_wrap_repairs_it(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "--new-tree", "--language", "en"]) == 0
+    settings.use(None)
+    assert main(["add", "person", "--given", "Piet", "--surname", "Kok", "--deceased"]) == 0
+    path = tmp_path / "data/tree.ged"
+    lines = edit.read(path)
+    note = "word " * 59 + "end"
+    edit.insert(lines, edit.record(lines, "I1") + 1, [f"1 NOTE {note}"])
+    edit.write(path, lines)
+    capsys.readouterr()
+    main(["validate"])
+    out = capsys.readouterr().out
+    assert out.count("characters (at most 255)") == 1 and "lineage wrap I1" in out
+    assert main(["wrap", "I1"]) == 0
+    main(["validate"])
+    assert "at most 255" not in capsys.readouterr().out
+    assert load(path).persons["I1"].notes == [note]
+
+
+def test_archive_search_refuses_a_surname_only_the_living_bear(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "--new-tree", "--language", "en"]) == 0
+    settings.use(None)
+    assert main(["add", "person", "--given", "Anna", "--surname", "de Vries", "--born", "1985"]) == 0
+    monkeypatch.setattr("lineage.archive.search", lambda *a, **k: pytest.fail("searched"))
+    assert main(["archive", "search", "Jan", "Vries"]) == 2
+    assert "'vries' is a surname that only living persons bear" in capsys.readouterr().err
+    main(["living-surnames"])
+    assert capsys.readouterr().out.strip() == "vries"

@@ -97,6 +97,15 @@ def cmd_validate(tree: Tree, args: argparse.Namespace) -> int:
         )
         for p in coordinates.missing_places(places - {""}, table)
     ]
+    findings += [
+        Finding(
+            Level.WARNING,
+            xref or "GEDCOM",
+            t("line {number} has {length} characters (at most {max}): 'lineage wrap {xref}'",
+              number=number, length=length, max=edit.MAX_LINE, xref=xref or "--all"),
+        )
+        for xref, number, length in edit.long_lines(args.file.read_bytes().decode("utf-8", "replace").splitlines())
+    ]
     for finding in findings:
         subject = tree.persons.get(finding.subject)
         name = f" {subject.name}" if subject else ""
@@ -149,7 +158,20 @@ def cmd_tree(tree: Tree, args: argparse.Namespace) -> int:
     return 0
 
 
+def _living_surname(words: str) -> str | None:
+    """A surname only living persons bear in the project's tree; None without a project or tree."""
+    try:
+        tree = load(_tree_file(argparse.Namespace(file=None)))
+    except (settings.ConfigError, FileNotFoundError, GedcomError):
+        return None
+    return queue.living_surname_in(words, tree)
+
+
 def cmd_archive_search(args: argparse.Namespace) -> int:
+    if found := _living_surname(" ".join(args.name)):
+        print(t("'{surname}' is a surname that only living persons bear in the tree: not a search term",
+                surname=found), file=sys.stderr)
+        return 2
     total, hits = archive.search(
         " ".join(args.name), args.type, args.place, args.role, args.source, args.limit
     )
@@ -654,6 +676,11 @@ def _stats_calibrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_surnames(tree: Tree, args: argparse.Namespace) -> int:
+    print(", ".join(queue.living_only_surnames(tree)))
+    return 0
+
+
 def cmd_stale(tree: Tree, args: argparse.Namespace) -> int:
     if args.checked:
         for pid in args.id:
@@ -666,7 +693,10 @@ def cmd_stale(tree: Tree, args: argparse.Namespace) -> int:
         stale_items = stale.stale_stories(tree, with_parents=args.direct_line)
     if args.id:
         stale_items = [s for s in stale_items if s.pid in {_person_id(tree, i) for i in args.id}]
-    print(stale.report(tree, stale_items, short=args.short))
+    if args.facts:
+        print(stale.facts_report(stale_items, _project().path("life_stories")))
+    else:
+        print(stale.report(tree, stale_items, short=args.short))
     return 0
 
 
@@ -1028,6 +1058,26 @@ def _built(path: Path, change) -> str:
     return result
 
 
+def cmd_wrap(args: argparse.Namespace) -> int:
+    path = _tree_file(args)
+    if not args.ids and not args.all:
+        print(t("give record IDs, or --all"), file=sys.stderr)
+        return 2
+
+    def change(lines: list[str]) -> dict[str, int]:
+        ids = list(dict.fromkeys(x for x, _, _ in edit.long_lines(lines) if x)) if args.all else args.ids
+        return {x.upper(): edit.wrap(lines, edit.record(lines, x.upper())) for x in ids}
+
+    try:
+        done = _built(path, change)
+    except edit.EditError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    for xref, count in done.items():
+        print(t("{xref}: {count} line(s) wrapped", xref=xref, count=count))
+    return 0
+
+
 def cmd_add(args: argparse.Namespace) -> int:
     path = _tree_file(args)
     try:
@@ -1230,6 +1280,13 @@ def build_parser() -> argparse.ArgumentParser:
     add_child.add_argument("ids", nargs="+")
     add_child.set_defaults(offline=cmd_add)
 
+    wrap = commands.add_parser(
+        "wrap", help=f"split lines over {edit.MAX_LINE} characters with CONC in the records named"
+    )
+    wrap.add_argument("ids", nargs="*", metavar="ID", help="records (I12, F3, S7)")
+    wrap.add_argument("--all", action="store_true", help="every record with an over-long line")
+    wrap.set_defaults(offline=cmd_wrap)
+
     migrate_parser = commands.add_parser(
         "migrate",
         help="turn a project of the Dutch predecessor (ndygen) into a lineage project; shows the plan first",
@@ -1394,12 +1451,22 @@ def build_parser() -> argparse.ArgumentParser:
     stats_calibrate.add_argument("--account", help="only this account")
     stats_calibrate.add_argument("--write", action="store_true", help="write the budget into lineage.toml")
 
+    commands.add_parser(
+        "living-surnames",
+        help="surnames that only possibly living persons bear: never a search term (put them in a brief)",
+    ).set_defaults(run=cmd_surnames)
+
     stale_parser = commands.add_parser(
         "stale",
         help="life stories whose record (or family, children) changed after the story",
     )
     stale_parser.add_argument("id", nargs="*", help="only these persons")
     stale_parser.add_argument("--short", action="store_true", help="IDs only")
+    stale_parser.add_argument(
+        "--facts",
+        action="store_true",
+        help="per story the changed tree lines and the story's sentences that mention the old value",
+    )
     stale_parser.add_argument(
         "--checked",
         action="store_true",

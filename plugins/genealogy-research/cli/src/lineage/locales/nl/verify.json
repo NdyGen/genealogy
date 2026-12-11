@@ -13,7 +13,6 @@
   "date: {fact} in the tree, {record} in the record": "datum: {fact} in de boom, {record} in de akte",
   "place: {fact} in the tree, {record} in the record": "plaats: {fact} in de boom, {record} in de akte",
   "{name}: surname not in the OCR text": "{name}: achternaam niet in de OCR-tekst",
-  "{where}: partly supported: {detail}": "{where}: deels gestaafd: {detail}",
   "date: {fact} in the tree does not fit {event} {record} in the record": "datum: {fact} in de boom past niet bij {event} {record} in de akte",
   "not in the cache": "niet in de cache",
   "{where}: rests on a scan without the lead's reread marker": "{where}: rust op een scan zonder de markering 'nagelezen door leider'",
@@ -55,5 +54,17 @@
   "right": "goed",
   "vague": "vaag",
   "wrong": "fout",
-  "missing": "ontbreekt"
+  "missing": "ontbreekt",
+  "{where}: partly supported ({kinds}): {detail}": "{where}: deels gestaafd ({kinds}): {detail}",
+  "index names the head of the household only": "de index noemt alleen het hoofd van het huishouden",
+  "no reference to check (an oral statement or a private document)": "geen vindplaats om te controleren (een mondelinge mededeling of een document in eigen bezit)",
+  "name": "naam",
+  "surname": "achternaam",
+  "given name": "voornaam",
+  "date": "datum",
+  "year": "jaar",
+  "place": "plaats",
+  "residence": "woonplaats",
+  "birth": "geboorte",
+  "age": "leeftijd"
 }

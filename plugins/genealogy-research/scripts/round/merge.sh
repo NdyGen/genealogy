@@ -122,7 +122,12 @@ echo "validate: $(lineage validate --level info | tail -1)"
 
 # Corrections made in one record often leave the same old fact in the stories of relatives.
 STALE=$(lineage stale --short | xargs) || STALE=""
-[ -z "$STALE" ] || echo "life stories that lag behind: $STALE"
+if [ -n "$STALE" ]; then
+  echo "life stories that lag behind: $STALE"
+  # A one-line change often needs one sentence changed, not an update round: show which.
+  # shellcheck disable=SC2086
+  lineage stale --facts $STALE | head -60 || true
+fi
 # A child's story tells of the parents' death too, which the plain check does not count.
 KIDS=$(lineage stale --short --children-of "$ID" | xargs) || KIDS=""
 [ -z "$KIDS" ] || echo "children's life stories that lag behind a parent: $KIDS"
@@ -131,6 +136,21 @@ COUNTER=$(state_read_path dr-rounds-since-improvement dr-rondes-sinds-verbeterro
 N=$(( $(cat "$COUNTER" 2>/dev/null || echo 0) + 1 ))
 echo "$N" > "$COMMON/dr-rounds-since-improvement"
 [ "$N" -lt "${DR_IMPROVE_AFTER:-${DR_VERBETER_NA:-10}}" ] || echo "time for an improvement round: $N rounds since the last one (see 'Improvement round' in the coordinate skill)"
+# Without a line per review the improvement round has only git history, which loses what a review noticed.
+# A lesson line starts with its date; the text under an improvement heading says what that round changed.
+LESSONS=$(lineage config path lessons 2>/dev/null) || LESSONS=""
+if [ -n "$LESSONS" ]; then
+  if [ ! -f "$LESSONS" ]; then
+    mkdir -p "$(dirname "$LESSONS")"
+    printf '# Lessons\n\n' > "$LESSONS"
+    echo "created $LESSONS (commit it with the first line)"
+  fi
+  echo "lessons: add one line to $LESSONS: $(date +%d-%m-%Y), $ID, what the review found (or \"nothing\"), known pattern or not"
+  SINCE=$(awk '/^## Improvement round/ { n = 0; next } /^[-*]? *([0-9][0-9]?-[0-9][0-9]?-[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])/ { n++ } END { print n + 0 }' "$LESSONS")
+  if [ "$N" -ge "${DR_IMPROVE_AFTER:-${DR_VERBETER_NA:-10}}" ] && [ "$SINCE" -eq 0 ]; then
+    echo "warning: $LESSONS has no line since the last improvement round; reconstruct them from the reviews of these $N rounds first"
+  fi
+fi
 
 UNTRACKED=$(git status --porcelain --untracked-files=normal | grep '^??' || true)
 [ -z "$UNTRACKED" ] || { echo "warning: untracked files in main (not removed):" >&2; echo "$UNTRACKED" >&2; }

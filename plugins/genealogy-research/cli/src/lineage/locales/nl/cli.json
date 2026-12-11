@@ -108,5 +108,9 @@
   "Format: `- [ ] I123 Name: question (what was tried)`": "Formaat: `- [ ] I123 Naam: vraag (wat is al geprobeerd)`",
   "{key}: {pid} is not in the tree": "{key}: {pid} staat niet in de stamboom",
   "# Open questions": "# Open vragen",
-  "lineage round: wrapper not found: {path}": "lineage round: wrapper niet gevonden: {path}"
+  "lineage round: wrapper not found: {path}": "lineage round: wrapper niet gevonden: {path}",
+  "give record IDs, or --all": "geef record-ID's op, of --all",
+  "{xref}: {count} line(s) wrapped": "{xref}: {count} regel(s) gesplitst",
+  "line {number} has {length} characters (at most {max}): 'lineage wrap {xref}'": "regel {number} heeft {length} tekens (hoogstens {max}): 'lineage wrap {xref}'",
+  "'{surname}' is a surname that only living persons bear in the tree: not a search term": "'{surname}' is een achternaam die in de stamboom alleen levenden dragen: geen zoekterm"
 }

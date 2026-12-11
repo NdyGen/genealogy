@@ -32,6 +32,9 @@ sender_name = "Ann Smith"
 [gramps]
 url = "https://gramps.example.org"
 
+[verify]
+call_names = { Bert = "Albertus", "Door" = "Theodora" }
+
 [accounts.work]
 
 [accounts.personal]
@@ -51,6 +54,11 @@ def test_full_file(tmp_path):
     assert c.rel("queue") == Path("onderzoek/wachtrij.tsv")
     assert c.rel("questions") == Path("onderzoek/questions.md")
     assert c.path("life_stories") == tmp_path.resolve() / "reports/life-stories"
+
+
+def test_call_names_are_read_in_lower_case(tmp_path):
+    (tmp_path / "lineage.toml").write_text(FULL)
+    assert settings.load(tmp_path).call_names == {"bert": "albertus", "door": "theodora"}
 
 
 def test_dump_reads_back_the_same(tmp_path):

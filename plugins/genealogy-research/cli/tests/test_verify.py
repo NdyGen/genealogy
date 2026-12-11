@@ -4,7 +4,7 @@ import pytest
 
 from lineage import archive, settings, verify
 from lineage.archive import Record, RecordPerson
-from tests.conftest import ged
+from tests.conftest import ged, project
 
 OA = "https://www.openarchieven.nl/abc:11111111-2222-3333-4444-555555555555"
 REF = "abc:11111111-2222-3333-4444-555555555555"
@@ -195,6 +195,89 @@ def test_newspaper_text(monkeypatch):
     assert result.counts()[verify.SUPPORTED] == 1
     result = verify.verify("", ged(_person("I1", "Piet /Smit/", "1 DEAT", "2 DATE 2 MAR 1907", _cite(page))))
     assert result.counts()[verify.PARTIAL] == 1 and not result.errors
+
+
+def _source(xref: str, title: str) -> str:
+    return f"0 @{xref}@ SOUR\n1 TITL {title}"
+
+
+def test_oral_statement_is_not_comparable_but_cannot_be_proven():
+    oral = _source("S1", "Mondelinge mededeling van een kleinkind")
+    fact = ("1 OCCU smid", "2 SOUR @S1@", "3 PAGE gesprek 2026")
+    probable = verify.verify("", ged(_person("I1", "Jan /Dekkers/", *fact, "3 QUAY 1"), oral))
+    assert probable.counts()[verify.UNCHECKED] == 1 and probable.counts()[verify.UNRESOLVABLE] == 0
+    assert not probable.errors and not probable.warnings
+    proven = verify.verify("", ged(_person("I1", "Jan /Dekkers/", *fact, "3 QUAY 3"), oral))
+    assert proven.errors
+
+
+@pytest.mark.parametrize("title, page", [
+    ("Gemeentearchief Breda", "overlijden 1900"),
+    ("Genlias", "@S1@"),
+    ("Venloosch Nieuwsblad", "Venloosch nieuwsblad, 16-02-1907, Burgerlijke Stand"),
+])  # fmt: skip
+def test_a_reference_that_does_not_resolve_stays_unresolvable(title, page):
+    fact = _person("I1", "Jan /Dekkers/", "1 DEAT", "2 DATE 1900", _cite(page, quay="2"))
+    assert verify.verify("", ged(fact, _source("S1", title))).counts()[verify.UNRESOLVABLE] == 1
+
+
+DELPHER = "https://resolver.kb.nl/resolve?urn=ddd:1:mpeg21:a1"
+
+
+def _paper(monkeypatch, text: str) -> None:
+    monkeypatch.setattr(verify, "delpher_text", lambda urn, offline=False: f"<text><p>{text}</p></text>")
+
+
+def test_notice_signed_by_the_couple_supports_the_marriage(monkeypatch):
+    _paper(monkeypatch, "Ondertrouwd 1931. Fam. Dekkers-de Wit")
+    new = ged(
+        _person("I1", "Johannes /Dekkers/", "1 FAMS @F1@"), _person("I2", "Maria /de Wit/", "1 FAMS @F1@"),
+        "\n".join(["0 @F1@ FAM", "1 HUSB @I1@", "1 WIFE @I2@", "1 MARR", "2 DATE 1931", _cite(f"Krant; {DELPHER}")]),
+    )  # fmt: skip
+    result = verify.verify("", new)
+    assert result.counts()[verify.SUPPORTED] == 1 and not result.warnings
+
+
+def test_call_name_and_nickname_count_as_the_given_name(monkeypatch, tmp_path):
+    project(tmp_path, call_names={"bert": "albertus"})
+    _paper(monkeypatch, "Heden overleed Bert Dekkers 1950")
+    fact = ("1 DEAT", "2 DATE 1950", _cite(f"Krant; {DELPHER}"))
+    assert verify.verify("", ged(_person("I1", "Albertus /Dekkers/", *fact))).counts()[verify.SUPPORTED] == 1
+    _paper(monkeypatch, "Heden overleed Door Dekkers 1950")
+    nick = _person("I1", "Theodora /Dekkers/", "2 NICK Door", *fact)
+    assert verify.verify("", ged(nick)).counts()[verify.SUPPORTED] == 1
+
+
+def test_surname_spelling_variant_in_the_paper(monkeypatch):
+    _paper(monkeypatch, "Heden overleed Jan Dekers 1950")
+    result = verify.verify("", ged(_person("I1", "Jan /Deckers/", "1 DEAT", "2 DATE 1950", _cite(f"Krant; {DELPHER}"))))
+    assert result.counts()[verify.SUPPORTED] == 1
+
+
+def test_year_of_a_notice_from_the_issue_date(monkeypatch):
+    _paper(monkeypatch, "Heden overleed op 12 Maart Jan Dekkers")
+    page = f"Tilburgsche Courant 14-3-1931; {DELPHER}"
+    result = verify.verify("", ged(_person("I1", "Jan /Dekkers/", "1 DEAT", "2 DATE 12 MAR 1931", _cite(page))))
+    assert result.counts()[verify.SUPPORTED] == 1
+
+
+def test_population_register_index_naming_the_head_only(records):
+    records[REF] = Record(
+        archive="abc", identifier="x", source_type="Bevolkingsregister", event="Registratie", date="",
+        place="Breda", institution="", date_parts=(None, None, 1890),
+        persons=[RecordPerson(role="Geregistreerde", name="Piet Smit")],
+    )  # fmt: skip
+    result = verify.verify("", ged(_person("I1", "Jan /Dekkers/", "1 RESI", "2 PLAC Breda", _cite(quay="2"))))
+    assert result.counts()[verify.UNCHECKED] == 1 and not result.warnings
+    assert "head of the household" in result.checks[0].details[0]
+
+
+def test_partial_result_names_its_category(monkeypatch):
+    _paper(monkeypatch, "Overleden Piet Smit 1906")
+    page = f"Krant; {DELPHER}"
+    result = verify.verify("", ged(_person("I1", "Jan /Dekkers/", "1 DEAT", "2 DATE 1907", _cite(page))))
+    assert result.checks[0].kinds == ["surname", "given name", "year"]
+    assert "(surname, given name, year)" in result.warnings[0]
 
 
 def test_record_gone_from_open_archieven_is_unresolvable(records):

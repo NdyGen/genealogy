@@ -1,7 +1,7 @@
 import pytest
 
 from lineage import edit
-from lineage.gedcom import parse_nodes
+from lineage.gedcom import parse, parse_nodes
 
 LINES = [
     "﻿0 HEAD",
@@ -70,3 +70,20 @@ def test_file_round_trip_keeps_bom_and_crlf(tmp_path):
         data.startswith("﻿".encode())
         and b"\r\n2 SOUR @S1@\r\n3 PAGE record 9\r\n3 QUAY 2\r\n1 DEAT Y" in data
     )
+
+
+def test_wrap_splits_an_over_long_line_and_keeps_the_text():
+    note = "woord " * 50 + "einde"
+    lines = ["0 HEAD", "0 @I1@ INDI", "1 NAME Jan /Dekkers/", f"1 NOTE {note}", "2 CONT tweede", "0 TRLR"]
+    assert edit.long_lines(lines) == [("I1", 4, len(f"1 NOTE {note}"))]
+    assert edit.wrap(lines, edit.record(lines, "I1")) == 1
+    assert not edit.long_lines(lines)
+    tree = parse("\n".join(lines))
+    assert tree.persons["I1"].notes == [note + "\ntweede"]
+
+
+def test_wrap_continues_a_conc_line_at_its_own_level():
+    lines = ["0 @N1@ NOTE begin", "1 CONC " + "x" * 300, "0 TRLR"]
+    edit.wrap(lines, 0)
+    assert [ln.split(" ", 2)[:2] for ln in lines[1:-1]] == [["1", "CONC"], ["1", "CONC"]]
+    assert "".join(ln.split(" ", 2)[2] for ln in lines[1:-1]) == "x" * 300

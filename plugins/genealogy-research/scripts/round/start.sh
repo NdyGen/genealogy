@@ -145,6 +145,10 @@ if [ -n "$BRIEF" ]; then
 fi
 
 runner_start_leader "$WT" "$NAME" "${PERSON:-$ID}" "$MODEL" "$ACCOUNT" "$PROMPT"
+# An inline round runs in the session that started it, outside the worktree: the stats find its cost by this.
+if [ "$RUNNER" = inline ] && [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+  printf '%s\t%s\t%s\n' "$ID" "$CLAUDE_CODE_SESSION_ID" "$ACCOUNT" >> "$COMMON/dr-inline-sessions"
+fi
 STATE=started
 [ "$RESUME" = 1 ] && STATE=resumed
 [ "$UPDATE" = 1 ] && [ "$RESUME" = 0 ] && STATE="update round started"

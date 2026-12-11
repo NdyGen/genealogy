@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from lineage import kinship, paternal, settings
+from lineage.checks import normalize
 from lineage.gedcom import Person, Tree
 from lineage.i18n import t
 
@@ -155,6 +156,32 @@ def possibly_living(person: Person, tree: Tree | None = None) -> bool:
         return False
     year = person.birth_date.year if person.birth_date else _latest_birth(person, tree)
     return year is None or year >= LIVING_CUTOFF_YEAR
+
+
+_SURNAME_PREFIXES = frozenset({"van", "de", "der", "den", "het", "ter", "ten", "te", "la", "le", "du", "d", "v", "vd", "in", "op", "t", "s"})
+
+
+def surname_core(surname: str) -> str:
+    """"van der Berg" -> "berg": the part a search engine matches, accents and case left out."""
+    words = [w for w in normalize(surname).replace("'", " ").split() if w not in _SURNAME_PREFIXES]
+    return " ".join(words)
+
+
+def living_only_surnames(tree: Tree) -> list[str]:
+    """Surnames that in the tree only possibly living persons bear: as a search term at an archive or website
+    they say something about the living, whatever else the search names."""
+    living: dict[str, bool] = {}
+    for person in tree.persons.values():
+        core = surname_core(person.surname)
+        if core:
+            living[core] = living.get(core, True) and possibly_living(person, tree)
+    return sorted(core for core, only in living.items() if only)
+
+
+def living_surname_in(words: str, tree: Tree) -> str | None:
+    """The first living-only surname that the search words contain, if any."""
+    search = f" {' '.join(surname_core(words).split())} "
+    return next((core for core in living_only_surnames(tree) if f" {core} " in search), None)
 
 
 def add(

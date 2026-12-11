@@ -9,6 +9,8 @@ from pathlib import Path
 from lineage.i18n import t
 
 WIDTH = 200
+# GEDCOM 5.5.1 allows 255 characters per line; longer lines are cut or refused by other programs.
+MAX_LINE = 255
 
 
 class EditError(ValueError):
@@ -102,3 +104,40 @@ def source(
 
 def insert(lines: list[str], index: int, new: list[str]) -> None:
     lines[index:index] = new
+
+
+def long_lines(lines: list[str]) -> list[tuple[str, int, int]]:
+    """(record ID, line number from 1, length) of every line longer than MAX_LINE."""
+    found, xref = [], ""
+    for number, line in enumerate(lines, 1):
+        line = line.lstrip("\ufeff")
+        if line.startswith("0 "):
+            head = line.split(" ", 2)[1]
+            xref = head.strip("@") if head.startswith("@") else ""
+        if len(line) > MAX_LINE:
+            found.append((xref, number, len(line)))
+    return found
+
+
+def wrap(lines: list[str], start: int) -> int:
+    """Splits every over-long line of the record at `start` with CONC, so the joined text stays the same.
+    The new CONC lines come right after the line they continue, before its own CONC and CONT lines."""
+    count, i = 0, start
+    while i < block_end(lines, start):
+        line = lines[i]
+        if len(line.lstrip("\ufeff")) <= MAX_LINE:
+            i += 1
+            continue
+        level, rest = line.split(" ", 1)
+        xref = ""
+        if rest.startswith("@"):
+            xref, rest = rest.split(" ", 1)
+        tag, _, value = rest.partition(" ")
+        own = int(level.lstrip("\ufeff"))
+        deeper = own if tag in ("CONC", "CONT") else own + 1
+        pieces = _split(value, WIDTH)
+        head = " ".join(p for p in (level, xref, tag) if p)
+        lines[i : i + 1] = [f"{head} {pieces[0]}", *(f"{deeper} CONC {piece}" for piece in pieces[1:])]
+        count += 1
+        i += len(pieces)
+    return count

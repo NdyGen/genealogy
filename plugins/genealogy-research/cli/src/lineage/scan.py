@@ -371,6 +371,18 @@ def _archieven_set(url: str, maximum: int) -> tuple[list[tuple[str, str, str, st
     return result, more
 
 
+_ERROR_TEXT = re.compile(
+    r"\b404\b|pagina (?:is )?niet gevonden|niet gevonden|bestaat niet|page not found|not found|does not exist",
+    re.IGNORECASE,
+)
+
+
+def error_page(status: int, title: str, text: str) -> bool:
+    """A viewer that answers with an error page: a screenshot of it is no scan. On 04-12-2026 a BHIC record
+    kept the 404 page of archieven.nl as its scan, without an error."""
+    return status >= 400 or bool(_ERROR_TEXT.search(title)) or bool(_ERROR_TEXT.search(text[:300]))
+
+
 def _largest_image(url: str, screenshot: bool = True) -> tuple[bytes, str]:
     from lineage.browser import page
 
@@ -384,13 +396,13 @@ def _largest_image(url: str, screenshot: bool = True) -> tuple[bytes, str]:
     with page() as p:
         p.on("response", keep)
         metrics.record("browser", urllib.parse.urlsplit(url).netloc)
-        p.goto(url, wait_until="networkidle", timeout=90_000)
+        response = p.goto(url, wait_until="networkidle", timeout=90_000)
         p.wait_for_timeout(3000)
         download = mais_download(p.evaluate(MAIS_SELECTED) or "")
         if not download:
             if largest := _largest_scan(images):
                 return largest, "browser: largest image"
-            if not screenshot:
+            if not screenshot or error_page(response.status if response else 0, p.title(), p.inner_text("body")[:2000]):
                 raise ScanError(t("no scan on {url}", url=url))
             return p.screenshot(full_page=True, type="png"), "browser: screenshot"
     data = web.fetch(download, timeout=180)

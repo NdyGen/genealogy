@@ -52,10 +52,28 @@ def _tokens(word: str) -> list[str] | None:
     return found
 
 
+_SPELLING = (
+    (re.compile(r"thien"), "tien"),
+    (re.compile(r"(?<=t)ent(?:igh?|ich)$"), "ig"),
+    (re.compile(r"t(?:igh|ich)$"), "tig"),
+)
+_NUMBER_STEM = re.compile(r"tig|tien|hond|duys|duiz|duijs")
+
+
 def _dutch(flat: str) -> int | None:
+    """A word with a number stem that does not split into number words ("sevenentachtentigh" before the
+    spelling rules) makes the reading unknown: dropping it gave 1600 for "sesthien hondert
+    sevenentachtentigh" and a false warning."""
     total = current = words = 0
     for word in re.findall(r"[a-z0-9]+", flat):
-        for token in _tokens(word) or []:
+        for pattern, replacement in _SPELLING:
+            word = pattern.sub(replacement, word)
+        tokens = _tokens(word)
+        if tokens is None:
+            if _NUMBER_STEM.search(word):
+                return None
+            continue
+        for token in tokens:
             if token.isdigit():
                 current += int(token)
             elif token in _HUNDRED:

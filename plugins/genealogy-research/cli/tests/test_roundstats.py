@@ -381,6 +381,46 @@ def test_review_alone_is_not_a_measured_round(repo, tmp_path):
     assert row["runtime"] == "" and row["api_eur"] == ""
 
 
+def test_an_inline_round_is_measured_from_the_recorded_session_up_to_its_last_commit(repo, tmp_path):
+    _round(repo, "I1", 0, 30, fast_forward=False)
+    (repo / ".git" / roundstats.INLINE_SESSIONS).write_text("I1\tsess-1\tpersonal\n", "utf-8")
+    # The user's own session, in the main checkout: before the round, the round itself (to its last commit at
+    # 5), and the review afterwards, which the coordinator part counts.
+    main = transcripts.project_dir(tmp_path / "cfg", repo)
+    write_session(main / "sess-1.jsonl", assistant(-5, "before"), assistant(2, "l1"), assistant(4, "l2"),
+                  assistant(25, "c1", blocks=[bash("lineage review I1")]),
+                  assistant(29, "c3", blocks=[bash("lineage round merge I1", "t9")]))
+    write_session(main / "sess-1/subagents/agent-1.jsonl", assistant(3, "h1", "claude-sonnet-5-5"))
+    [round_] = roundstats.merged_rounds(repo)
+    row = roundstats.row(repo, round_, roundstats.measure(repo, [round_], costs.account_dirs())[round_.tip])
+    assert row["runtime"] == "claude"
+    assert (row["leader_sessions"], row["helper_sessions"], row["leader_out"], row["helpers_out"]) == ("1", "1", "200", "100")
+    assert row["review_out"] == "200"
+
+
+def test_backfill_force_keeps_what_it_cannot_compute_again(repo):
+    _round(repo, "I1", 0, 30, fast_forward=False)
+    [round_] = roundstats.merged_rounds(repo)
+    stored = {c: "" for c in roundstats.COLUMNS}
+    stored.update(id="I1", merged=roundstats._local(round_.merged), kind="normal", oa_requests="12",
+                  rat_requests="3", web_requests="4", browser_pages="2", download_mb="1.5", verify_supported="5")
+    path = roundstats.stats_path(repo)
+    roundstats.write_rows(path, [stored])
+    assert roundstats.backfill(repo, force=True, notify=lambda _: None) == 1
+    [row] = roundstats.read_rows(path)
+    assert (row["oa_requests"], row["rat_requests"], row["web_requests"], row["browser_pages"]) == ("12", "3", "4", "2")
+    assert (row["download_mb"], row["verify_supported"], row["events_added"]) == ("1.5", "5", "1")
+
+
+def test_summary_without_cost_figures_shows_yield_and_verification():
+    row = {c: "" for c in roundstats.COLUMNS}
+    row.update(id="I1", kind="normal", century="1800", region="Noord-Brabant", events_added="3",
+               events_changed="1", citations_added="6", persons_added="2", verify_supported="4", verify_partial="1")
+    text = roundstats.summary([row, {**row, "id": "I2", "events_added": "5"}])
+    assert "measured rounds" not in text and "2 rounds without cost figures" in text
+    assert "\t".join(["all", "2", "5.00", "6.00", "4", "8", "2"]) in text
+
+
 def test_metrics_only_inside_a_round_worktree(tmp_path, monkeypatch):
     worktree = tmp_path / ".worktrees" / "dr-I1"
     (worktree / "sub").mkdir(parents=True)

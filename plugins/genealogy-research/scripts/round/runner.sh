@@ -11,6 +11,18 @@ ROUND_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export UV_FROZEN=1
 PLUGIN_ROOT=$(cd "$ROUND_DIR/../.." && pwd)
 
+# A version manager without a default Python makes a plain python3 fail (exit 126) before any check of ours:
+# the plugin's venv, else uv's own interpreter. The helpers here only use the standard library.
+python3() {
+  if [ -z "${LINEAGE_PYTHON:-}" ]; then
+    if [ -x "${LINEAGE_VENV:-}/bin/python" ]; then LINEAGE_PYTHON="$LINEAGE_VENV/bin/python"
+    else LINEAGE_PYTHON=$(uv python find 2>/dev/null) || LINEAGE_PYTHON=$(type -P python3) || LINEAGE_PYTHON=python3
+    fi
+    export LINEAGE_PYTHON
+  fi
+  "$LINEAGE_PYTHON" "$@"
+}
+
 # The scripts run through `lineage round`, which puts the plugin's bin/ on PATH; the guard starts them by path.
 command -v lineage >/dev/null 2>&1 || lineage() { "$PLUGIN_ROOT/bin/lineage" "$@"; }
 

@@ -40,7 +40,7 @@ if [ "$mode" = cron ]; then
   # cron starts with a bare PATH, and the guard passes its PATH on to the rounds, whose hooks (user settings,
   # other plugins) may need any program of the user's shell. The full PATH goes in a file: it can be longer
   # than a crontab line allows.
-  path_dirs=$({ for c in hc uv claude git python3; do d=$(command -v "$c") && dirname "$d"; done
+  path_dirs=$({ for c in hc uv claude git python3; do d=$(type -P "$c") && dirname "$d"; done
                 tr : '\n' <<<"$PATH"; printf '%s\n' /usr/bin /bin; } | awk 'NF && !seen[$0]++' | paste -sd:)
   echo "$path_dirs" > "$COMMON/dr-guard.path"
   envs="PATH=\"\$(cat '$COMMON/dr-guard.path')\""

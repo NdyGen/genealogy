@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from lineage import archive, web, yearwords
+from lineage import archive, settings, web, yearwords
 from lineage.checks import normalize
 from lineage.dates import parse_date
 from lineage.gedcom import EVENT_LABELS, Node, Person, Tree, parse, parse_nodes
@@ -44,6 +44,19 @@ _INVENTORY = re.compile(r"\binv\.\s*(\w+)", re.I)
 # "zelf gelezen" and "eigen lezing" are how leads marked their own reading before the fixed marker.
 _REREAD = re.compile(r"reread by (?:the )?lead|(?:na|her)gelezen door (?:de )?leider|zelf gelezen|eigen lezing", re.I)
 _URL = re.compile(r"https?://\S+")
+# A relative's statement or a document the user holds has nothing to fetch: not comparable, where any other
+# free text is a reference that should resolve and does not.
+_PERSONAL = re.compile(
+    r"mondeling|\boral\b|told by|verteld|mededeling|opgave (?:van )?(?:de )?familie|uit de familie"
+    r"|family (?:tradition|information|statement)|familieoverlevering|interview"
+    r"|private (?:document|letter|collection|papers)|privé|in (?:eigen|privé)bezit|in the user's possession",
+    re.I,
+)
+# A population-register index often names only the head of the household; the other members are on the scan.
+_POPULATION = re.compile(r"bevolkingsregister|population register|gezinskaart|persoonskaart|volkstelling|census", re.I)
+_YEAR = re.compile(r"\b(1[5-9]\d\d|20\d\d)\b")
+# A family notice signed by the couple: "Fam. Jansen-de Wit".
+_FAMILY_SIGNATURE = re.compile(r"\bfam(?:ilie)?\b\.?")
 _MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 _PLAIN_DATE = re.compile(rf"^(?:(\d{{1,2}}) )?(?:({'|'.join(_MONTHS)}) )?(\d{{3,4}})$")
 _PREFIXES = frozenset({"van", "de", "der", "den", "het", "ter", "ten", "te", "la", "le", "du", "d", "v", "vd", "in", "op", "t", "s"})
@@ -119,6 +132,7 @@ class Check:
     ref: str
     outcome: str
     details: list[str] = field(default_factory=list)
+    kinds: list[str] = field(default_factory=list)
 
 
 LINKS = ("independent", "single", "weak", "none")
@@ -337,8 +351,13 @@ def compare_place(fact: str, record: str) -> bool | None:
 @dataclass
 class _Comparison:
     agree: list[str] = field(default_factory=list)
-    differ: list[str] = field(default_factory=list)
+    differ: list[tuple[str, str]] = field(default_factory=list)
     conflict: list[str] = field(default_factory=list)
+    uncomparable: list[str] = field(default_factory=list)
+
+    def miss(self, kind: str, detail: str) -> None:
+        """A difference that is no contradiction; kind is one of KINDS, so a report can name the category."""
+        self.differ.append((kind, detail))
 
     def outcome(self) -> str:
         if self.conflict:
@@ -348,7 +367,18 @@ class _Comparison:
         return SUPPORTED if self.agree else UNCHECKED
 
     def details(self) -> list[str]:
-        return list(dict.fromkeys(self.conflict + self.differ))
+        return list(dict.fromkeys(self.conflict + [d for _, d in self.differ] + self.uncomparable))
+
+    def kinds(self) -> list[str]:
+        return list(dict.fromkeys(k for k, _ in self.differ))
+
+
+def kind_label(kind: str) -> str:
+    return {
+        "name": t("name"), "surname": t("surname"), "given name": t("given name"), "date": t("date"),
+        "year": t("year"), "place": t("place"), "occupation": t("occupation"), "residence": t("residence"),
+        "birth": t("birth"), "age": t("age"), "parent": t("parent"), "child": t("child"),
+    }.get(kind, kind)  # fmt: skip
 
 
 def _fact_persons(fact: Fact, tree: Tree) -> list[Person]:
@@ -392,7 +422,10 @@ def compare_record(fact: Fact, record: archive.Record, tree: Tree) -> _Compariso
     for person in persons:
         score, found = matches[person.id]
         if not found:
-            c.differ.append(t("{name} not found in the record", name=person.name))
+            if _POPULATION.search(record.source_type) and len(record.persons) == 1 and fact.tag != "NAME":
+                c.uncomparable.append(t("index names the head of the household only"))
+            else:
+                c.miss("name", t("{name} not found in the record", name=person.name))
             continue
         if other_marriage:
             c.agree.append("name")
@@ -409,36 +442,39 @@ def compare_record(fact: Fact, record: archive.Record, tree: Tree) -> _Compariso
                 # name, or next to a namesake (a son named after his father), may be someone else.
                 low = -60 if fact.tag == "MARR" else -10
                 close = _near(date_raw, record.date_parts, low, 10) or score < 2 or namesakes or half_couple
-                (c.differ if close else c.conflict).append(t(
-                    "date: {fact} in the tree, {record} in the record",
-                    fact=date_raw, record=_date_text(record.date_parts)))
+                detail = t("date: {fact} in the tree, {record} in the record",
+                           fact=date_raw, record=_date_text(record.date_parts))
+                if close:
+                    c.miss("date", detail)
+                else:
+                    c.conflict.append(detail)
             elif match:
                 c.agree.append("date")
             same_place = compare_place(place, record.place)
             if same_place is False and (remarked_place := _remarked(record, fact.tag, "Plaats")):
                 same_place = compare_place(place, remarked_place)
             if same_place is False:
-                c.differ.append(t("place: {fact} in the tree, {record} in the record", fact=place, record=record.place))
+                c.miss("place", t("place: {fact} in the tree, {record} in the record", fact=place, record=record.place))
             elif same_place:
                 c.agree.append("place")
         elif fact.tag in _NEAR and principal and record.event in _NEAR[fact.tag][0]:
             _, low, high = _NEAR[fact.tag]
             match = _near(date_raw, record.date_parts, low, high)
             if match is False:
-                c.differ.append(t("date: {fact} in the tree does not fit {event} {record} in the record",
+                c.miss("date", t("date: {fact} in the tree does not fit {event} {record} in the record",
                                   fact=date_raw, event=record.event, record=_date_text(record.date_parts)))
             elif match:
                 c.agree.append("date")
         elif fact.tag in ("BIRT", "CHR", "BAPM") and found.birth_date[2]:
             if compare_date(date_raw, found.birth_date) is False:
-                c.differ.append(t("birth: {fact} in the tree, {record} in the record",
+                c.miss("birth", t("birth: {fact} in the tree, {record} in the record",
                                   fact=date_raw, record=_date_text(found.birth_date)))
             else:
                 c.agree.append("birth")
         elif fact.tag == "BIRT" and _years(found.age) is not None and record.date_parts[2]:
             born = record.date_parts[2] - _years(found.age)
             if compare_date(date_raw, (None, None, born)) is False and compare_date(date_raw, (None, None, born - 1)) is False:
-                c.differ.append(t("age: {age} in the record ({year}) points to birth in {born}, the tree has {fact}",
+                c.miss("age", t("age: {age} in the record ({year}) points to birth in {born}, the tree has {fact}",
                                   age=found.age, year=record.date_parts[2], born=born, fact=date_raw))
             else:
                 c.agree.append("age")
@@ -446,18 +482,18 @@ def compare_record(fact: Fact, record: archive.Record, tree: Tree) -> _Compariso
             if _similar_text(fact.node.value, found.profession):
                 c.agree.append("occupation")
             elif found.profession:
-                c.differ.append(t("occupation: {fact} in the tree, {record} in the record",
+                c.miss("occupation", t("occupation: {fact} in the tree, {record} in the record",
                                   fact=fact.node.value, record=found.profession))
         elif fact.tag == "RESI" and place:
             if compare_place(place, found.residence or record.place):
                 c.agree.append("residence")
             elif found.residence:
-                c.differ.append(t("residence: {fact} in the tree, {record} in the record",
+                c.miss("residence", t("residence: {fact} in the tree, {record} in the record",
                                   fact=place, record=found.residence))
         elif fact.tag == "NAME" and score == 2:
             c.agree.append("name")
         elif fact.tag == "NAME":
-            c.differ.append(t("name: {fact} in the tree, {record} in the record", fact=person.name, record=found.name))
+            c.miss("name", t("name: {fact} in the tree, {record} in the record", fact=person.name, record=found.name))
     return c
 
 
@@ -473,7 +509,7 @@ def _compare_link(fact: Fact, record: archive.Record, tree: Tree, c: _Comparison
         return c
     _, found = _best(child, record, _CHILD_ROLES)
     if not found:
-        c.differ.append(t("child {name} not found in the record", name=child.name))
+        c.miss("child", t("child {name} not found in the record", name=child.name))
         return c
     parent_roles = {p.role for p in record.persons if _PARENT_ROLES.match(p.role)}
     for pid in family.partners:
@@ -484,7 +520,7 @@ def _compare_link(fact: Fact, record: archive.Record, tree: Tree, c: _Comparison
         if match:
             c.agree.append(match.role)
         else:
-            c.differ.append(t("parent {name} not found in the record", name=parent.name))
+            c.miss("parent", t("parent {name} not found in the record", name=parent.name))
     return c
 
 
@@ -505,26 +541,82 @@ def delpher_text(urn: str, offline: bool = False) -> str:
     return data
 
 
-def compare_text(fact: Fact, text: str, tree: Tree) -> _Comparison:
+def _spelling(word: str) -> str:
+    """One form for spellings a newspaper or its OCR varies: ij/y, ck/k, ph/f, z/s, dt/t, single or double."""
+    for a, b in (("ij", "y"), ("ck", "k"), ("ph", "f"), ("z", "s"), ("dt", "t")):
+        word = word.replace(a, b)
+    return re.sub(r"(.)\1+", r"\1", word)
+
+
+def _surname_key(person: Person) -> str:
+    return _spelling("".join(w for w in _tokens(person.surname) if w not in _PREFIXES))
+
+
+def _call_names() -> dict[str, str]:
+    try:
+        return settings.current().call_names
+    except settings.ConfigError:
+        return {}
+
+
+def _given_in(person: Person, words: set[str]) -> bool:
+    """The given name, a Latin or spoken form of it, a spelling variant, the tree's nickname or a call name
+    the project lists for it."""
+    given = _tokens(person.given)[:1]
+    if not given:
+        return True
+    key, calls = _given_key(given[0]), _call_names()
+    nick = set(_tokens(person.nickname))
+    for word in words:
+        if word in nick or _given_key(word) == key or _spelling(word) == _spelling(given[0]):
+            return True
+        if (call := calls.get(word)) and _given_key(call) == key:
+            return True
+    return False
+
+
+def _signed_by_couple(persons: list[Person], tokens: list[str]) -> bool:
+    """A notice signed "Fam. A-B" names a couple by both surnames and no given name."""
+    if len(persons) != 2:
+        return False
+    a, b = (_surname_key(p) for p in persons)
+    if not a or not b:
+        return False
+    for i, word in enumerate(tokens):
+        if word in ("fam", "familie"):
+            signed = _spelling("".join(w for w in tokens[i + 1 : i + 8] if w not in _PREFIXES))
+            if (a in signed and b in signed.replace(a, "", 1)) or (b in signed and a in signed.replace(b, "", 1)):
+                return True
+    return False
+
+
+def compare_text(fact: Fact, text: str, tree: Tree, citation: Citation | None = None) -> _Comparison:
     """A newspaper is no index: look for the names and the year in its OCR text."""
     c = _Comparison()
-    words = set(_tokens(re.sub(r"<[^>]+>", " ", text)))
-    joined = "".join(_tokens(text))
-    for person in _fact_persons(fact, tree) or [p for p in [tree.persons.get(fact.owner)] if p]:
-        surname = "".join(w for w in _tokens(person.surname) if w not in _PREFIXES)
-        given = _tokens(person.given)[:1]
+    plain = re.sub(r"<[^>]+>", " ", text)
+    tokens = _tokens(plain)
+    words = set(tokens)
+    joined = _spelling("".join(tokens))
+    persons = _fact_persons(fact, tree) or [p for p in [tree.persons.get(fact.owner)] if p]
+    couple = fact.owner in tree.families and _signed_by_couple(persons, tokens)
+    if couple:
+        c.agree.append("couple")
+    for person in persons:
+        surname = _surname_key(person)
         if surname and surname in joined:
             c.agree.append("surname")
         elif surname:
-            c.differ.append(t("{name}: surname not in the OCR text", name=person.name))
-        if given and given[0] not in words:
-            c.differ.append(t("{name}: given name not in the OCR text", name=person.name))
+            c.miss("surname", t("{name}: surname not in the OCR text", name=person.name))
+        if not couple and not _given_in(person, words):
+            c.miss("given name", t("{name}: given name not in the OCR text", name=person.name))
     date = parse_date(fact.node.value_of("DATE")) if fact.node.value_of("DATE") else None
     if date and date.year:
-        if str(date.year) in text:
+        # A notice gives day and month; the year is the issue's, which the citation names.
+        issue = set(_YEAR.findall(_URL.sub(" ", citation.page))) if citation else set()
+        if str(date.year) in plain or str(date.year) in issue:
             c.agree.append("year")
         else:
-            c.differ.append(t("year {year} not in the OCR text", year=date.year))
+            c.miss("year", t("year {year} not in the OCR text", year=date.year))
     return c
 
 
@@ -540,19 +632,24 @@ def check_citation(fact: Fact, citation: Citation, tree: Tree, offline: bool = F
         except archive.ArchiveError as exc:
             return Check(fact, citation, ref, UNCHECKED, [str(exc)])
         comparison = compare_record(fact, record, tree)
-        return Check(fact, citation, ref, comparison.outcome(), comparison.details())
+        return Check(fact, citation, ref, comparison.outcome(), comparison.details(), comparison.kinds())
     if kind == "delpher":
         try:
             text = delpher_text(ref, offline)
         except (archive.NotCached, web.WebError) as exc:
             return Check(fact, citation, ref, UNCHECKED, [str(exc)])
-        comparison = compare_text(fact, text, tree)
-        return Check(fact, citation, ref, comparison.outcome(), comparison.details())
+        comparison = compare_text(fact, text, tree, citation)
+        return Check(fact, citation, ref, comparison.outcome(), comparison.details(), comparison.kinds())
     if kind == "scan":
         reread = _REREAD.search(citation.text) or _REREAD.search("\n".join(n.value for n in fact.node.all("NOTE")))
         return Check(fact, citation, ref, UNCHECKED if reread else UNREREAD)
     if kind == "url":
         return Check(fact, citation, ref, UNCHECKED)
+    source = tree.sources.get(citation.source)
+    where = " ".join([citation.text, *([source.title, source.publication] if source else [])])
+    if _PERSONAL.search(where):
+        return Check(fact, citation, citation.page[:60], UNCHECKED,
+                     [t("no reference to check (an oral statement or a private document)")])
     return Check(fact, citation, citation.page[:60], UNRESOLVABLE)
 
 
@@ -712,20 +809,24 @@ def _judge(fact: Fact, checks: list[Check], result: Result) -> None:
             target = result.errors if check.citation.quay == "3" else result.warnings
             target.append(t("{where}: the record contradicts the fact: {detail}", where=where, detail=detail))
         elif check.outcome == PARTIAL:
-            result.warnings.append(t("{where}: partly supported: {detail}", where=where, detail=detail))
+            kinds = ", ".join(kind_label(k) for k in check.kinds)
+            result.warnings.append(t("{where}: partly supported ({kinds}): {detail}", where=where, kinds=kinds,
+                                     detail=detail))
         elif check.outcome == UNREREAD:
             result.warnings.append(t("{where}: rests on a scan without the lead's reread marker", where=where))
-    if proven and all(c.outcome == UNRESOLVABLE for c in proven):
+    # An oral statement is not comparable, and cannot carry a proven fact either.
+    if proven and all(c.outcome == UNRESOLVABLE or not reference(c.citation)[0] for c in proven):
         result.errors.append(t("{fact}: proven (QUAY 3), but no citation resolves to a record, scan or URL",
                                fact=fact.label))
 
 
-TSV_COLUMNS = ("record", "fact", "quay", "reference", "outcome", "details")
+TSV_COLUMNS = ("record", "fact", "quay", "reference", "outcome", "kinds", "details")
 
 
 def tsv(result: Result) -> str:
     rows = ["\t".join(TSV_COLUMNS)]
     for c in result.checks:
-        values = (c.fact.owner, c.fact.label.split(" ", 1)[1], c.citation.quay, c.ref, c.outcome, "; ".join(c.details))
+        values = (c.fact.owner, c.fact.label.split(" ", 1)[1], c.citation.quay, c.ref, c.outcome,
+                  ", ".join(c.kinds), "; ".join(c.details))
         rows.append("\t".join(v.replace("\t", " ").replace("\n", " ") for v in values))
     return "\n".join(rows) + "\n"
