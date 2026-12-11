@@ -21,7 +21,8 @@ Language: read `lineage config value language` and write your result in that lan
 - **Raw data, no summary.** Copy every person in the record with role, age, occupation, residence and origin as the source gives them, in the original spelling.
 - **Negative results are evidence.** A fact is removed when thorough searching finds nothing. So note exactly what you searched without result: source, register type, place, period and the spellings you tried.
 - Do not change the GEDCOM, the queue, the research folder or the reports, and commit nothing. You write only your result file and files in the output folder.
-- Never read or name data of living persons, and look nothing up about possibly living persons (born after 1925 without known death, unless the project says otherwise).
+- Never read or name data of living persons, and look nothing up about possibly living persons (born after 1925 without known death, unless the project says otherwise). A surname the brief lists as not to be used (or that `lineage living-surnames` names) is never a search term, not even next to another name.
+- **Newspapers: the catalogue's title.** For a newspaper item return title, publisher and date exactly as the library's catalogue record gives them, with the identifier. Do not fill in the title you expected; if the record gives only a publisher, say so.
 - Work only in this worktree. If you cannot reach something, say so in the result instead of working around it: one test request, no hammering, and an HTML page is never a scan.
 - Transkribus (`lineage htr`) only when the brief allows it and within the maximum stated there, on a crop of the deciding lines (sources reference, section on handwriting recognition). State in your result how many recognitions you ran and mark every Transkribus reading as machine reading.
 
@@ -38,6 +39,7 @@ Language: read `lineage config value language` and write your result in that lan
 - other content: <what the record says further, literally where it matters>
 - citation: <output of `lineage archive show <ref> --gedcom`, or a PAGE line for another website>
 - scan: <path in the output folder or URL, or 'none'>; <literal transcription if you read it>
+- newspaper (only for a newspaper item): <title, publisher and date as the catalogue record gives them>, <identifier>
 - fits the brief: <matching features> / differs: <features that do not fit>
 
 ## Searched without result

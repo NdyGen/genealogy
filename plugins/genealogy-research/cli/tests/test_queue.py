@@ -333,3 +333,19 @@ def test_errors_are_dutch_in_a_dutch_project(tree, tmp_path):
     project(tmp_path, language="nl")
     with pytest.raises(queue.QueueError, match="staat niet in de wachtrij"):
         queue.start({}, tree, "I1")
+
+
+
+def test_surnames_borne_only_by_living_persons():
+    from lineage.gedcom import parse
+    from tests.conftest import ged
+
+    tree = parse(ged(
+        "0 @I1@ INDI", "1 NAME Jan /van der Berg/", "1 BIRT", "2 DATE 1850",
+        "0 @I2@ INDI", "1 NAME Kees /Bérg/", "1 BIRT", "2 DATE 1980",
+        "0 @I3@ INDI", "1 NAME Anna /de Vries/", "1 BIRT", "2 DATE 1985",
+        "0 @I4@ INDI", "1 NAME Piet /Smit/", "1 BIRT", "2 DATE 1960", "1 DEAT", "2 DATE 2001",
+    ))  # fmt: skip
+    assert queue.living_only_surnames(tree) == ["vries"]
+    assert queue.living_surname_in("Jan Berg Vries", tree) == "vries"
+    assert queue.living_surname_in("Jan Vriesman", tree) is None

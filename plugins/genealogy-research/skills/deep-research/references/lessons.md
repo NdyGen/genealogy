@@ -26,7 +26,7 @@ Patterns that recurred across many rounds and reviews, without project details. 
 - **"Outside my reach" for a record that is in the brief.** A record named in the assignment is inside the reach. Leaving its corrections undone is a recurring mistake.
 - **A follow-up round leaves the old text behind.** New findings added at the bottom while the summary, a candidate list, "almost certain" or "not searched" above contradict them. Mark old parts as replaced or rewrite them, and carry a helper's marginal reading into NOTE and life story as such.
 - **Commit a repair in the worktree at once.** An uncommitted fix was lost when another session merged and removed the worktree.
-- **Over-long GEDCOM lines.** Adding a sentence to an existing note can make a `CONC` line longer than 255 characters; `lineage validate` may not say so, `lineage review` does.
+- **Over-long GEDCOM lines.** Adding a sentence to an existing note can make a `CONC` line longer than 255 characters. `lineage validate` warns with record and line number; `lineage wrap <ID>` splits the lines of that record with `CONC`, the joined text unchanged.
 
 ## Sources and scans
 

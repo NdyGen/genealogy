@@ -97,6 +97,25 @@ def test_record_change_after_story_makes_it_stale_including_family(tmp_path):
     assert stale.report(tree, stale_items, short=True).splitlines() == [s.pid for s in stale_items]
 
 
+def test_facts_report_shows_the_changed_line_next_to_the_sentence(tmp_path):
+    root = _repo(tmp_path)
+    project(root, gedcom="data/tree.ged")
+    ged_path = root / "data/tree.ged"
+    ged_path.write_text(GED.replace("1 CHIL @I3@", "1 CHIL @I3@\n1 MARR\n2 DATE 1919\n2 PLAC Breda") + "\n", encoding="utf-8")
+    story = root / "reports/life-stories/I1.md"
+    story.write_text("# Peter\n\nPeter trouwde in 1919 in Breda met Anna. Ze kregen een zoon.\n", encoding="utf-8")
+    _git(root, "commit", "-qam", "F1: marriage 1919 and story")
+    time.sleep(1.1)
+    ged_path.write_text(ged_path.read_text(encoding="utf-8").replace("2 DATE 1919", "2 DATE 1920"), encoding="utf-8")
+    _git(root, "commit", "-qam", "F1: marriage 1920 (record 7)")
+    tree = load(ged_path)
+    [item] = [s for s in stale.stale_stories(tree, root) if s.pid == "I1"]
+    text = stale.facts_report([item], root / "reports/life-stories")
+    assert "F1: DATE 1919  ->  DATE 1920" in text
+    assert "story: Peter trouwde in 1919 in Breda met Anna." in text
+    assert "zoon" not in text
+
+
 def test_research_note_does_not_count_as_change(tmp_path):
     root = _repo(tmp_path)
     time.sleep(1.1)

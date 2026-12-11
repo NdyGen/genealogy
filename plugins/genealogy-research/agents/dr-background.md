@@ -20,6 +20,7 @@ Language: read `lineage config value language` and write your result and the kno
 ## Rules
 
 - **Every claim has a source** (URL or publication). If you cannot find a claim in a source, leave it out.
+- **Read the page, not the snippet.** A year, number or name goes into the knowledge base only after you read the page itself. What you saw only in a search result you write as "not confirmed, do not use", or leave out. Once four years of legislation came from search snippets; one was not on the source page at all.
 - **Context is not a fact about the person.** For each claim say whether it comes from sources about the person (only if a source names him, for example a militia list or newspaper item) or is context. Not "demonstrable": that word is not on the certainty scale.
 - If you meet the person himself in a source (a list, an item, a report), report that separately under "Person found" with the full location and the literal text. The leader records it.
 - Do not change the GEDCOM, the queue, the reports, or the research folder outside the background knowledge base, and commit nothing. The leader commits the knowledge base.

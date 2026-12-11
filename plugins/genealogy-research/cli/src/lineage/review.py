@@ -41,6 +41,7 @@ _NAMES_RELATION = re.compile(
     r"\bnoem(?:t|en|de|den)\b|verwantschap|\bnames?\b|\bnamed\b|relationship", re.IGNORECASE
 )
 _QUOTE = re.compile(r'["“„]([^"“”„]{20,})["”]')
+_SHORT_QUOTE = re.compile(r'["“„]([^"“”„]{12,})["”]')
 _HELPER_READING = re.compile(
     r"alleen door (?:de |een )?hulpagent|lezing (?:van )?(?:de |een )?hulpagent|volgens de hulpagent"
     r"|hulpagent(?:en)?[^.;]{0,40}niet (?:door mij |zelf )?nagelezen"
@@ -53,7 +54,31 @@ _RESERVATION = re.compile(
     r"|uncertain|possibl[ey]|presum(?:abl[ey]|ed)|probabl[ey]|helper agent|not certain|not re-?read|seems|appears",
     re.IGNORECASE,
 )
-_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"“„(])")
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"“„(])")
+_ABBREVIATION = re.compile(
+    r"(?:\b(?:inv|fol|fo|nr|nrs|no|art|ca|wed|vgl|cf|pp|pag|blz|reg|toeg|resp|bijv|ong|jr|sr|mr|dr|ds|st|vol)"
+    r"|\b(?:o\.a|d\.w\.z|i\.p\.v|e\.a|z\.g\.n)|(?<![\w.])[A-Z])\.$",
+    re.IGNORECASE,
+)
+
+
+class _SentenceSplitter:
+    """Sentence split that does not cut after an archive abbreviation: "RAT 2002 inv. 28" is one sentence,
+    and splitting there made the dropped-NOTE check report sentences the record still carries."""
+
+    def split(self, text: str, maxsplit: int = 0) -> list[str]:
+        parts: list[str] = []
+        for part in _SENTENCE_BREAK.split(text):
+            if parts and _ABBREVIATION.search(parts[-1]) and not (maxsplit and len(parts) > maxsplit):
+                parts[-1] += " " + part
+            else:
+                parts.append(part)
+        if maxsplit and len(parts) > maxsplit + 1:
+            parts[maxsplit:] = [" ".join(parts[maxsplit:])]
+        return parts
+
+
+_SENTENCE = _SentenceSplitter()
 _OFF_SCALE = re.compile(
     r"\b(aantoonbaar|vrijwel zeker|bijna zeker|ongetwijfeld|zonder twijfel"
     r"|demonstrabl[ey]|almost certain(?:ly)?|nearly certain|undoubtedly|without (?:a )?doubt)\b",
@@ -82,8 +107,9 @@ _SUPERSEDED = re.compile(
     re.IGNORECASE,
 )
 _INDEX_OR_HELPER_READING = re.compile(
-    r"lezing (?:van )?(?:de |een )?hulpagent|alleen (?:de )?index|scan niet gelezen"
-    r"|helper reading|reading (?:by |of )?(?:the |a )?helper agent|index only|only the index|scan not read",
+    r"lezing (?:van )?(?:de |een )?hulpagent|gelezen door (?:de |een )?hulpagent|alleen (?:de )?index|scan niet gelezen"
+    r"|helper reading|reading (?:by |of )?(?:the |a )?helper agent|read by (?:the |a )?helper agent"
+    r"|index only|only the index|scan not read",
     re.IGNORECASE,
 )
 _MAX_LINE = 255
@@ -227,8 +253,41 @@ def dropped_note_sentences(old: str, new: str, report: str = "") -> list[tuple[s
                 continue
             if any(difflib.SequenceMatcher(None, plain, k).ratio() >= 0.6 for k in kept):
                 continue
+            if _words_carried(plain, " ".join(kept) + " " + every_line):
+                continue
             found.append((xref, sentence))
     return found
+
+
+_NEGATIONS = {"niet", "geen", "not", "no", "nooit", "never"}
+_CONTENT_WORD = re.compile(r"\d[\d-]*|\w{4,}|\b(?:niet|geen|not|no|nooit|never)\b")
+
+
+def _words_carried(sentence: str, text: str) -> bool:
+    """A sentence rewritten into a longer one: five times its words, dates and negations all stood in the
+    record again, in another order, and the warning was a false alarm."""
+    words = _CONTENT_WORD.findall(sentence)
+    have = set(_CONTENT_WORD.findall(text))
+    if len(words) < 4 or any(w not in have for w in words if w[0].isdigit() or w in _NEGATIONS):
+        return False
+    return sum(w in have for w in words) >= 0.85 * len(words)
+
+
+_REMOVED_HEADING = re.compile(r"^##\s+(?:removed|verwijderd)\b", re.I)
+_NOTHING = frozenset({"", "nothing", "none", "niets", "geen", "n/a", "-", "—"})
+
+
+def says_nothing_removed(report: str) -> bool:
+    """The report's Removed section (its subsections included) says only "Nothing"."""
+    body, inside = [], False
+    for line in report.splitlines():
+        if line.startswith("## "):
+            if inside:
+                break
+            inside = bool(_REMOVED_HEADING.match(line))
+        elif inside and not line.startswith("#"):
+            body.append(line.strip(" -*_.").casefold())
+    return inside and all(b in _NOTHING for b in body)
 
 
 _EXACT_DATE = re.compile(r"^(\d{1,2}) ([A-Z]{3}) (\d{4})$")
@@ -513,6 +572,15 @@ def unread_proven_links(old: str, new: str) -> list[tuple[str, str]]:
     return found
 
 
+# Civil registration known only from its index: the citation says so, the lead had no scan to read.
+_INDEX_RECORD = re.compile(r"index record,? no scan|indexakte,? geen scan|index(?:record)?,? (?:zonder|geen) scan", re.I)
+
+
+def index_only(new: str, xref: str, fam: str) -> bool:
+    """Whether the new link's citations say they rest on an index record without a scan."""
+    return bool(_INDEX_RECORD.search(_text_values(_famc_blocks(records(new).get(xref, [])).get(fam, []))))
+
+
 _DMY = re.compile(r"\b(\d{1,2})-(\d{1,2})-(\d{4})\b")
 
 
@@ -637,7 +705,11 @@ def helper_quotes(report: str, story: str) -> list[str]:
     found = []
     for i, sentence in enumerate(sentences):
         flat = " ".join(sentence.split()).lower()
-        if any(f in flat for f in fragments) and not _RESERVATION.search(" ".join(sentences[i:i + 2])):
+        # A shorter quote cut from the helper's passage ("dienen en oppassen") counts too.
+        short = [" ".join(q.split()).lower() for q in _SHORT_QUOTE.findall(sentence)]
+        short = [q for q in short if len(q.split()) >= 3]  # not a formula such as "wonende alhier"
+        repeated = any(f in flat for f in fragments) or any(q in f for q in short for f in fragments)
+        if repeated and not _RESERVATION.search(" ".join(sentences[i:i + 2])):
             found.append(" ".join(sentence.split())[:160])
     return found
 
@@ -688,6 +760,36 @@ def name_counted_twice(texts: dict[str, str]) -> list[str]:
     return found
 
 
+_SECOND_FEATURE = re.compile(r"\b(?:tweede|derde) kenmerk|\b(?:second|third) feature", re.IGNORECASE)
+# Lower case only: "Peter" and "Peeter" are given names, "peter" and "meter" the godparents.
+_NAME_FEATURE = re.compile(
+    r"\b(?:peet|peten|peters?|peetouders?|meters?|peterschap|meterschap|patroniem|naamvorm|vernoem\w*"
+    r"|godparents?|godmother|godfather|patronymic|name form|named after)\b"
+)
+_DENIAL = re.compile(
+    r"\b(?:nooit|geen|niet|zou|ontbreekt|alleen namen|één kenmerk|rust op een naam|never|not|no|would|missing)\b",
+    re.IGNORECASE,
+)
+
+
+def name_as_second_feature(texts: dict[str, str]) -> list[str]:
+    """A godparent, a patronymic or a naming pattern offered as the second feature next to a record: those are
+    names, one feature with the name itself (godparents, a patronymic, a godmother in three rounds)."""
+    found = []
+    for where, text in texts.items():
+        for sentence in (s for line in text.splitlines() for s in _SENTENCE.split(line)):
+            bare = _QUOTE.sub("", sentence)
+            m = _SECOND_FEATURE.search(bare)
+            near = bare[max(0, m.start() - 60):m.end() + 60] if m else ""
+            if m and _NAME_FEATURE.search(near) and not _DENIAL.search(bare):
+                found.append(t(
+                    "{where}: a name feature (godparent, patronymic, naming) as second feature; a name is never "
+                    "the second feature: {sentence}",
+                    where=where, sentence=" ".join(sentence.split())[:140],
+                ))
+    return found
+
+
 _ABSENCE = re.compile(
     r"\bgeen (?:eigen )?(?:doop|huwelijk|huwelijksakte|begrafenis|sterfakte|overlijdensakte|ander kind|kinderen"
     r"|akte bij|kohier|testament|rechtszaak)\b"
@@ -696,6 +798,20 @@ _ABSENCE = re.compile(
     r"|\bdoes not (?:appear|occur)\b",
     re.IGNORECASE,
 )
+# "Not named in the division of 1773, so died before it": a conclusion drawn from what a record leaves out.
+# "In January 1707 seven of the eleven children were still alive": a division names seven, it does not
+# say the other four were dead (a round the day after another had that sentence struck).
+_ABSENCE_CONCLUSION = re.compile(
+    r"\b(?:niet (?:genoemd|vermeld|opgenomen|aanwezig)|ontbre(?:ekt|ken)|sta(?:at|an) niet) (?:in|bij|op) "
+    r"[^.;:]{0,80}?,? (?:en )?(?:dus|zodat)\b"
+    r"|\bleefden\b[^.;:]{0,30}?\bnog\b[^.;:]{0,20}?\bvan (?:de|haar|zijn|hun)\b[^.;:]{0,25}?\bkinderen\b"
+    r"|\bnot (?:named|mentioned|listed|present) (?:in|at|on) [^.;:]{0,80}?,? (?:and )?(?:so|thus|therefore)\b"
+    r"|\bmissing from [^.;:]{0,80}?,? (?:and )?(?:so|thus|therefore)\b"
+    r"|\bof (?:the|her|his|their)\b[^.;:]{0,25}?\bchildren\b[^.;:]{0,25}?\bwere still (?:alive|living)\b",
+    re.IGNORECASE,
+)
+# "The index lacks 1699-1746, so ...": about what a source covers, not about a person.
+_COVERAGE = re.compile(r"\bindex|\blijst|\blist", re.IGNORECASE)
 _SEARCHED = re.compile(
     r"gevonden|doorzocht|gezocht|bekeken|ingezien|\bin de index\b|found|searched|\bin the index\b", re.IGNORECASE
 )
@@ -706,10 +822,67 @@ def absence_as_fact(texts: dict[str, str]) -> list[str]:
     found = []
     for where, text in texts.items():
         for sentence in (s for line in text.splitlines() for s in _SENTENCE.split(line)):
-            if (m := _ABSENCE.search(_QUOTE.sub("", sentence))) and not _SEARCHED.search(sentence):
+            bare = _QUOTE.sub("", sentence)
+            if (m := _ABSENCE.search(bare)) and not _SEARCHED.search(sentence):
                 found.append(t(
                     "{where}: '{words}' reads as a fact; write what was searched and not found: {sentence}",
                     where=where, words=m.group(0), sentence=" ".join(sentence.split())[:140],
+                ))
+            elif ((m := _ABSENCE_CONCLUSION.search(bare)) and not _RESERVATION.search(bare[m.start():])
+                  and not _COVERAGE.search(m.group(0))):
+                found.append(t(
+                    "{where}: '{words}' concludes from what a record leaves out; give it a word of the scale: {sentence}",
+                    where=where, words=m.group(0), sentence=" ".join(sentence.split())[:140],
+                ))
+    return found
+
+
+# A holding is the second feature only with the same abutters: size, co-owner and location alone are
+# indications (one round had no abutters at all; another had all four abutters differing, yet "proven").
+_PROVEN = re.compile(r"\bbewezen\b|\bproven\b", re.IGNORECASE)
+_NOT_PROVEN = re.compile(
+    r"\bniet (?:\w+ )?bewezen\b|\bbewezen is (?:het|dat|dit) niet\b|\bnot (?:\w+ )?proven\b"
+    r"|\bproven it is not\b|\bvan [^.;:]{0,40}? naar bewezen\b|\bto proven\b",
+    re.IGNORECASE,
+)
+_ABUTTERS_DIFFER = re.compile(
+    r"\bbelending\w*\b[^.;]{0,120}?\b(?:verschil\w*|wijk\w* af|afwijk\w*|anders|ontbre\w*|onbekend)\b"
+    r"|\b(?:verschil\w*|wijk\w* af|afwijk\w*)\b[^.;]{0,60}?\bbelending\w*\b"
+    r"|\bzonder belendingen\b"
+    r"|\babutters?\b[^.;]{0,120}?\b(?:differ\w*|deviat\w*|unknown|missing|not given)\b"
+    r"|\b(?:differ\w*|deviat\w*)\b[^.;]{0,60}?\babutters?\b|\bwithout abutters\b",
+    re.IGNORECASE,
+)
+
+
+def _join_notes(lines: list[str]) -> str:
+    """New NOTE texts one per line, with CONC joined, so a check sees a whole NOTE and not one 255-char piece."""
+    notes: list[str] = []
+    for line in lines:
+        parts = line.split(" ", 2)
+        if len(parts) < 3:
+            continue
+        if parts[1] == "NOTE":
+            notes.append(parts[2])
+        elif parts[1] == "CONC" and notes:
+            notes[-1] += parts[2]
+        elif parts[1] == "CONT" and notes:
+            notes[-1] += " " + parts[2]
+    return "\n".join(notes)
+
+
+def proven_with_differing_abutters(texts: dict[str, str]) -> list[str]:
+    """A paragraph that calls something proven while it says the abutters differ or are missing."""
+    found = []
+    for where, text in texts.items():
+        for paragraph in text.splitlines():
+            if not (m := _ABUTTERS_DIFFER.search(paragraph)):
+                continue
+            if _PROVEN.search(_NOT_PROVEN.sub("", paragraph)):
+                found.append(t(
+                    "{where}: 'proven' while the abutters differ or are missing ('{words}'); the same holding is "
+                    "a second feature only with the same abutters, otherwise probable: {paragraph}",
+                    where=where, words=" ".join(m.group(0).split())[:60], paragraph=" ".join(paragraph.split())[:140],
                 ))
     return found
 
@@ -721,16 +894,34 @@ _NOT_CASE_A = re.compile(
 _DECIDED = re.compile(r"\bbesl(?:uit|ist|oten)\b|\bdecid(?:ed|es)\b|\bdecision\b", re.IGNORECASE)
 
 
+_PRESUMED_ONLY = re.compile(r"vermoedelijk|presum", re.IGNORECASE)
+_PROBABLE = re.compile(r"waarschijnlijk|probab", re.IGNORECASE)
+
+
+def _case_a_sentences(report_new: str) -> list[str]:
+    return [
+        " ".join(sentence.split())[:160]
+        for sentence in (s for line in report_new.splitlines() for s in _SENTENCE.split(line))
+        if _CASE_A.search(sentence) and not _NOT_CASE_A.search(sentence) and not _DECIDED.search(sentence)
+    ]
+
+
+def _presumed(sentence: str) -> bool:
+    return bool(_PRESUMED_ONLY.search(sentence)) and not _PROBABLE.search(sentence)
+
+
 def case_a_without_question(report_new: str, questions_new: str) -> list[str]:
     """A probable link (case A) is the user's decision; three rounds named it in the report without a question
     for it in the open questions file, so the decision never reached the user."""
     if _CASE_A.search(questions_new):
         return []
-    return [
-        " ".join(sentence.split())[:160]
-        for sentence in (s for line in report_new.splitlines() for s in _SENTENCE.split(line))
-        if _CASE_A.search(sentence) and not _NOT_CASE_A.search(sentence) and not _DECIDED.search(sentence)
-    ][:1]
+    return [s for s in _case_a_sentences(report_new) if not _presumed(s)][:1]
+
+
+def case_a_on_presumption(report_new: str) -> list[str]:
+    """Case A is a probable link waiting for the user's decision; twice a lead put the label on a presumed,
+    unlinked identification, which is only a NOTE and an open question."""
+    return [s for s in _case_a_sentences(report_new) if _presumed(s)][:1]
 
 
 _KIN = (
@@ -791,6 +982,13 @@ def ungraded_identification(texts: dict[str, str]) -> list[str]:
 def _sentences(text: str) -> list[str]:
     return [" ".join(s.split()) for line in text.splitlines() if line.strip() and not line.startswith(("#", "!["))
             for s in _SENTENCE.split(line) if len(s.split()) >= 6]
+
+
+def stories_left_out(brief: str, stories_dir: str, changed: set[str]) -> list[str]:
+    """A brief for two stories once got only the round person's story rewritten, although its first line named
+    both. Life stories the brief names by path that the branch did not touch."""
+    named = dict.fromkeys(re.findall(rf"{re.escape(stories_dir)}/(\w+)\.md", brief))
+    return [pid for pid in named if f"{stories_dir}/{pid}.md" not in changed]
 
 
 def dropped_sentences(story_old: str, story_new: str) -> list[str]:
@@ -858,6 +1056,27 @@ def new_lines(old: str, new: str) -> list[str]:
 
 def long_lines(old: str, new: str) -> list[str]:
     return [r for r in new_lines(old, new) if len(r) > _MAX_LINE]
+
+
+_GEDCOM_LINE = re.compile(r"^\d+ \S")
+
+
+def malformed_lines(old: str, new: str) -> dict[str, int]:
+    """Blank or level-less lines a rewrite left between CONC lines, per record; `validate` parses past them."""
+    def count(text: str) -> dict[str, int]:
+        found: dict[str, int] = {}
+        record = "HEAD"
+        lines = text.lstrip("\ufeff").split("\r\n" if "\r\n" in text else "\n")
+        if lines and not lines[-1]:
+            lines.pop()
+        for line in lines:
+            if m := _RECORD.match(line):
+                record = m.group(1)
+            if not _GEDCOM_LINE.match(line) or "\r" in line or "\n" in line:
+                found[record] = found.get(record, 0) + 1
+        return found
+    before, after = count(old), count(new)
+    return {x: n - before.get(x, 0) for x, n in after.items() if n > before.get(x, 0)}
 
 
 def removed_rows(old: str, new: str) -> list[str]:
@@ -942,9 +1161,16 @@ def check(
         u.warnings.append(t("{xref}: '{line}' vanished without a NOTE naming the old value", xref=x, line=line))
     for x, line in vanished_metadata(ged_old, ged_new):
         u.warnings.append(t("{xref}: program line '{line}' removed", xref=x, line=line))
-    for x, sentence in dropped_note_sentences(ged_old, ged_new, report_full or report_new)[:8]:
+    dropped = dropped_note_sentences(ged_old, ged_new, report_full or report_new)
+    if dropped and says_nothing_removed(report_new):
         u.warnings.append(t(
-            "{xref}: NOTE sentence gone from the record and not named in the report (Removed): {sentence}",
+            "the report says nothing was removed, but {count} NOTE sentence(s) are gone: quote them under "
+            "'Notes replaced or rewritten' with what took their place", count=len(dropped),
+        ))  # fmt: skip
+    for x, sentence in dropped[:8]:
+        u.warnings.append(t(
+            "{xref}: NOTE sentence gone from the record and not quoted in the report (Notes replaced or rewritten): "
+            "{sentence}",
             xref=x, sentence=sentence[:160],
         ))
     for fam, a, date_a, b, date_b, days in close_christenings(ged_old, ged_new):
@@ -988,6 +1214,13 @@ def check(
             xref=x, fam=fam,
         ))
     for x, fam in unread_proven_links(ged_old, ged_new):
+        if index_only(ged_new, x, fam):
+            u.warnings.append(t(
+                "{xref}: new FAMC @{fam}@ with a QUAY 3 source that is an index record without scan: "
+                "read the record, or QUAY 2",
+                xref=x, fam=fam,
+            ))
+            continue
         u.warnings.append(t(
             "{xref}: new FAMC @{fam}@ with a QUAY 3 source, but no citation marks a reading by the leader "
             "himself (an index or a helper agent's reading is not proven)",
@@ -1003,6 +1236,13 @@ def check(
             "read the scan, or set QUAY 2 and write 'according to the index'",
             xref=x,
         ))
+    for xref, n in malformed_lines(ged_old, ged_new).items():
+        u.errors.append(t(
+            "GEDCOM: {count} new blank or malformed line(s) in {xref} (every line starts with a level number; "
+            "a stray CR splits a line): remove them",
+            count=n,
+            xref=xref,
+        ))
     for line in long_lines(ged_old, ged_new):
         u.errors.append(t(
                 "GEDCOM: new line of {length} characters (max {max}, split with CONC): {line}",
@@ -1013,10 +1253,18 @@ def check(
     new_notes = "\n".join(r.split(" ", 2)[2] for r in new_lines(ged_old, ged_new)
                           if r.split(" ", 2)[1:2] in (["NOTE"], ["CONC"], ["CONT"]) and r.count(" ") >= 2)
     u.warnings.extend(off_scale({t("report"): report_new, "GEDCOM": new_notes}))
-    u.warnings.extend(absence_as_fact({t("report"): report_new, t("life story"): story}))
+    u.warnings.extend(absence_as_fact({t("report"): report_new, "GEDCOM": new_notes, t("life story"): story}))
+    notes_joined = _join_notes(new_lines(ged_old, ged_new))
+    u.warnings.extend(proven_with_differing_abutters({t("report"): report_new, "GEDCOM": notes_joined, t("life story"): story}))
     for sentence in case_a_without_question(report_new, questions_new):
         u.warnings.append(t(
             "report names case A, but no new line in the open questions asks the user to decide: {sentence}",
+            sentence=sentence,
+        ))
+    for sentence in case_a_on_presumption(report_new):
+        u.warnings.append(t(
+            "report names case A for a presumed identification (case A is a probable link; a presumption is a "
+            "NOTE and an open question, without a decision): {sentence}",
             sentence=sentence,
         ))
     u.warnings.extend(heading_firmer_than_text({t("report"): report_new, t("life story"): story}))
@@ -1029,9 +1277,16 @@ def check(
     u.warnings.extend(ungraded_identification(
         {t("report"): report_new, "GEDCOM": joined_notes, t("life story"): story}
     ))
+    u.warnings.extend(name_as_second_feature(
+        {t("report"): report_new, "GEDCOM": joined_notes, t("life story"): story}
+    ))
     u.warnings.extend(future_dates(
         {t("report"): report_new, "GEDCOM": new_notes, t("open questions"): questions_new}, today or dt.date.today(),
     ))
+    u.warnings.extend(
+        t("GEDCOM: quote from a helper agent's reading without reservation in a new NOTE: {quote}", quote=z)
+        for z in helper_quotes(report_full, joined_notes)
+    )
     u.warnings.extend(_story_warnings(report_full, story))
     u.warnings.extend(_title_warnings(ged_new, pid, story))
     return u
@@ -1093,10 +1348,16 @@ def review_branch(root: Path, pid: str) -> Outcome:
     if _marker(out, "update", "stale", "bijwerk"):
         old_story = _show(root, base, f"{project.rel('life_stories').as_posix()}/{pid}.md")
         tree_new = _show(root, branch, project.rel("gedcom").as_posix())
+        brief_file = out / "brief"
+        brief = _show(root, branch, brief_file.read_text().strip()) if brief_file.exists() else ""
+        changed = set(_git(root, "diff", "--name-only", f"{base}..{branch}").splitlines())
         return Outcome(warnings=_story_warnings(report_full, story) + _title_warnings(tree_new, pid, story) + [
             t("life story: sentence dropped by the update round (only add what the tree gained): {sentence}",
               sentence=z[:160])
             for z in dropped_sentences(old_story, story)
+        ] + [
+            t("update round: the brief names the life story of {pid}, which the branch did not change", pid=other)
+            for other in stories_left_out(brief, project.rel("life_stories").as_posix(), changed)
         ])
     account_file = out / "account"
     account = account_file.read_text().strip() if account_file.exists() else ""

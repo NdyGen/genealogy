@@ -117,7 +117,10 @@ command.
 `research/stats.tsv`) with `lineage stats record`. `lineage round stats <ID>` (or `lineage stats show <ID>`)
 shows one round, before the merge computed from its branch; `lineage stats` summarises all rows (median and
 mean cost per ancestor, cost per fact, by kind, century and region, and the share of leader, helpers and
-review). `lineage stats backfill` adds every merged round from git and the transcripts that still exist.
+review), then yield and verification per group for every row, also for rounds without cost figures.
+`lineage stats backfill` adds every merged round from git and the transcripts that still exist; with
+`--force` it computes the rows again but keeps a stored value it cannot compute again (the request counts
+of a worktree that is gone, the cost of transcripts that were deleted).
 
 Where the numbers come from:
 
@@ -133,6 +136,10 @@ Where the numbers come from:
   round's own sessions stopped (not its last commit: corrections after the review land on the branch) up to `round merge <ID>` (without a merge call in the transcripts, as from a
   background task, up to the last command naming the round before the merge); overlapping review windows
   split the cost evenly. A round counts as measured only when its own worktree sessions were found.
+  An inline round runs in the user's own session, in the main checkout: `round start` records
+  `<ID> <session id> <account>` in `<git-common-dir>/dr-inline-sessions` (from `CLAUDE_CODE_SESSION_ID`),
+  and when the worktree has no sessions of its own, that session (and its sub-agents, as helpers) counts as
+  the round from the fork to the round's last commit; its later turns stay the coordinator's review.
 - **Active time**: the union over all sessions of the stretches between lines at most ten minutes apart;
   waiting on a limit does not count.
 - **Review time**: `review_min` is the active time of the coordinator's sessions (with sub-agents) inside

@@ -28,9 +28,19 @@ STATE="$COMMON/dr-watch.state"
 # watcher) is taken over.
 LOCK="$COMMON/dr-watch.lock"
 for attempt in 1 2 3; do
-  if (set -o noclobber; echo $$ > "$LOCK") 2>/dev/null; then break; fi
+  if (set -o noclobber; echo $$ > "$LOCK") 2>/dev/null; then echo "$PPID" > "$LOCK.parent"; break; fi
   old=$(cat "$LOCK" 2>/dev/null || true)
   if [ -n "$old" ] && process_command "$old" | grep -Eq 'watch\.sh|wacht\.sh'; then
+    # A watcher started with `&` inside a foreground command outlives that shell and notifies no one, but would
+    # keep the real one out (it happened three times). Its parent then changed: it was reparented.
+    parent=$(ps -o ppid= -p "$old" 2>/dev/null | tr -d ' ')
+    if [ -n "$parent" ] && { [ "$parent" != "$(cat "$LOCK.parent" 2>/dev/null)" ] || [ "$parent" = 1 ] ||
+         [ "$(ps -o comm= -p "$parent" 2>/dev/null)" = systemd ]; }; then
+      kill "$old" 2>/dev/null || true
+      echo "orphaned watcher stopped (pid $old, its starting shell is gone); taking over" >&2
+      rm -f "$LOCK"
+      continue
+    fi
     echo "watcher already running (pid $old)"
     exit 75
   fi

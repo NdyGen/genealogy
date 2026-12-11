@@ -118,3 +118,11 @@ def test_a_memorix_outage_page_is_not_saved(tmp_path, monkeypatch):
 def test_a_tiff_is_saved_with_its_own_extension(tmp_path):
     provenance = scan.Provenance(ref="r", source_url="u", method="m", fetched="d")
     assert scan._write(tmp_path, "x", b"II*\x00data", provenance).suffix == ".tif"
+
+
+def test_error_page_is_no_scan():
+    from lineage.scan import error_page
+    assert error_page(404, "", "")
+    assert error_page(200, "Pagina niet gevonden - archieven.nl", "")
+    assert error_page(200, "Viewer", "404 Deze pagina bestaat niet")
+    assert not error_page(200, "Doop Oosterhout 1695", "Inventaris 11, scan 32")

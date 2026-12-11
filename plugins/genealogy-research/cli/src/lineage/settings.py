@@ -87,6 +87,8 @@ class Config:
     accounts: dict[str, dict[str, str]] = field(default_factory=dict)
     prices: dict[str, float | tuple[float, ...]] = field(default_factory=dict)
     verify_strict: bool = False
+    # Call names (Bert) against the baptismal name in the tree (Albertus), for newspapers and notices.
+    call_names: dict[str, str] = field(default_factory=dict)
 
     def rel(self, key: str) -> Path:
         """The path below the project root, as written in lineage.toml or its default."""
@@ -208,6 +210,10 @@ def parse(text: str, file: Path) -> Config:
         accounts={k: {kk: str(vv) for kk, vv in (v or {}).items()} for k, v in accounts.items()},
         prices=_prices(_table(raw, "prices", file), file),
         verify_strict=bool(_table(raw, "verify", file).get("strict", False)),
+        call_names={
+            str(k).casefold(): str(v).casefold()
+            for k, v in (_table(raw, "verify", file).get("call_names") or {}).items()
+        },
     )
 
 
@@ -243,7 +249,9 @@ def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _toml(value: str | bool | float) -> str:
+def _toml(value: str | bool | float | dict[str, str]) -> str:
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{_quote(k)} = {_quote(v)}" for k, v in value.items()) + " }"
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int | float):
@@ -278,7 +286,7 @@ def dump(c: Config) -> str:
         "gramps": {"url": c.gramps_url},
         "rat": {"fonds": c.rat_fonds},
         "disk": dict(c.disk),
-        "verify": {"strict": c.verify_strict},
+        "verify": {"strict": c.verify_strict, "call_names": c.call_names},
     }
     for table, values in tables.items():
         if values := {k: v for k, v in values.items() if v}:

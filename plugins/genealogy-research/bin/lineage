@@ -14,6 +14,13 @@ ROOT=$(cd "$(dirname "$self")/.." && pwd)
 # the round scripts) must reach this wrapper.
 export LINEAGE_BIN="$ROOT/bin/lineage"
 case ":$PATH:" in *":$ROOT/bin:"*) ;; *) PATH="$ROOT/bin:$PATH";; esac
+if [ -z "${LINEAGE_VENV:-}" ]; then
+  data="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/data"
+  LINEAGE_VENV="$data/genealogy-research-genealogy/venv"
+  for d in "$data"/genealogy-research-*/; do [ -d "$d/venv" ] && { LINEAGE_VENV="${d%/}/venv"; break; }; done
+fi
+# The round scripts take their Python from this venv (runner.sh).
+export LINEAGE_VENV
 if [ "${1:-}" = round ]; then
   command=${2:?usage: lineage round <start|helper|finish|tell|merge|stats|undo|watch|start-guard|start-coordinator> ...}
   script="$ROOT/scripts/round/$command.sh"
@@ -22,10 +29,5 @@ if [ "${1:-}" = round ]; then
   exec bash "$script" "$@"
 fi
 command -v uv >/dev/null || { echo "lineage needs uv: https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 127; }
-if [ -z "${LINEAGE_VENV:-}" ]; then
-  data="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/data"
-  LINEAGE_VENV="$data/genealogy-research-genealogy/venv"
-  for d in "$data"/genealogy-research-*/; do [ -d "$d/venv" ] && { LINEAGE_VENV="${d%/}/venv"; break; }; done
-fi
 export UV_PROJECT_ENVIRONMENT="$LINEAGE_VENV"
 exec uv run --quiet --frozen --no-dev --project "$ROOT/cli" lineage "$@"

@@ -118,6 +118,7 @@ class Person:
     spouse_in: list[str] = field(default_factory=list)
     citations: list[Citation] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    nickname: str = ""
 
     @property
     def name(self) -> str:
@@ -300,6 +301,7 @@ def _person(node: Node, note_records: dict[str, str]) -> Person:
             person.given = name.value_of("GIVN") or name.value.strip()
             person.surname = name.value_of("SURN")
         person.citations.extend(_citations(name))
+        person.nickname = name.value_of("NICK")
     person.citations.extend(_citations(node))
     person.events = _events(node)
     person.child_of = [_pointer(n.value) for n in node.all("FAMC")]
